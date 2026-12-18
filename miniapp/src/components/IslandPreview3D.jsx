@@ -51,7 +51,7 @@ const C = {
 }
 
 // ---------- Laut ----------
-function Ocean() {
+function Ocean({ color }) {
   const geo = useMemo(() => {
     const g = new THREE.PlaneGeometry(420, 420, 110, 110)
     g.rotateX(-Math.PI / 2)
@@ -73,7 +73,7 @@ function Ocean() {
 
   return (
     <mesh geometry={geo} receiveShadow>
-      <meshLambertMaterial color={C.ocean} flatShading />
+      <meshLambertMaterial color={color} flatShading />
     </mesh>
   )
 }
@@ -229,12 +229,13 @@ const HOUSES = [
   { x: 13.2, z: 6.4 },
 ]
 
-// ---------- Matahari (ikut jam asli di HP, jamnya sama dengan peta 3D asli) ----------
-// Pagi 05:00-06:30 matahari naik, siang penuh, senja 16:30-19:00 meredup jadi
-// oranye lalu berganti bulan. Disalin ringkas dari CelestialBody (TownMap3D.jsx)
-// supaya file peta asli tidak perlu diubah.
-function getSunPhase(date) {
-  const t = date.getHours() + date.getMinutes() / 60
+// ---------- Waktu dunia: Pagi / Siang / Sore (Senja) / Malam ----------
+// Jam yang sama dengan getWorldPhase() di App.jsx dan langit peta 3D asli:
+// Pagi 05-11, Siang 11-16, Senja 16-19, Malam 19-05. Matahari dipakai di siang
+// hari (naik 05:00-06:30, turun & oranye 16:30-19:00), bulan di malam hari.
+// Disalin ringkas dari CelestialBody (TownMap3D.jsx) supaya file peta asli
+// tidak perlu diubah.
+function getSunPhase(t) {
   const ramp = (a, b, x) => THREE.MathUtils.clamp((x - a) / (b - a), 0, 1)
   let sun = 0
   if (t >= 5 && t < 6.5) sun = ramp(5, 6.5, t)
@@ -244,6 +245,28 @@ function getSunPhase(date) {
   const inDawn = t >= 5 && t < 6.5
   const sunset = inDusk ? ramp(16.5, 19, t) : inDawn ? 1 - ramp(5, 6.5, t) : 0
   return { sun, sunset }
+}
+
+// Tampilan laut & cahaya per fase (warna disamakan dengan getSky() di TownWalk).
+function getLook(t) {
+  if (t >= 5 && t < 11) return { name: 'pagi', ocean: '#1d86cc', hemi: ['#dbeeff', '#1d5f94', 0.95], dir: ['#fff4dc', 1.5] }
+  if (t >= 11 && t < 16) return { name: 'siang', ocean: '#0b78c2', hemi: ['#cfe9ff', '#1d5f94', 1.05], dir: ['#ffffff', 1.7] }
+  if (t >= 16 && t < 19) return { name: 'senja', ocean: '#2b7cc0', hemi: ['#ffe2cc', '#3f5f96', 1.1], dir: ['#ffcfa6', 1.45] }
+  return { name: 'malam', ocean: '#0f4585', hemi: ['#9fb4f0', '#1c3262', 1.15], dir: ['#b4c4ff', 0.95] }
+}
+
+// Jam sekarang (desimal, mis. 17.5 = 17:30), diperbarui tiap 30 detik.
+function useHour() {
+  const get = () => {
+    const d = new Date()
+    return d.getHours() + d.getMinutes() / 60
+  }
+  const [hour, setHour] = useState(get)
+  useEffect(() => {
+    const id = setInterval(() => setHour(get()), 30_000)
+    return () => clearInterval(id)
+  }, [])
+  return hour
 }
 
 let glowTex = null
@@ -269,63 +292,62 @@ const SUNSET_COLOR = new THREE.Color('#ff7a3d')
 const MOON_COLOR = new THREE.Color('#eaf1ff')
 const MOON_GLOW = new THREE.Color('#9fb8ff')
 
-// Satu benda langit: kind 'sun' atau 'moon'. Keduanya SELALU tampil; yang sesuai
-// jam (matahari siang, bulan malam) menyala penuh, yang satunya meredup.
-function SkyBody({ kind, position, radius }) {
-  const [phase, setPhase] = useState(() => getSunPhase(new Date()))
+// Lintasan benda langit di layar (koordinat dunia): matahari bergerak kiri -> kanan
+// dari 05:00 sampai 19:00, bulan kiri -> kanan dari 19:00 sampai 05:00.
+// Rentang X dibedakan HP (potret) vs desktop supaya tetap masuk bingkai kamera.
+const ARC_PORTRAIT = { x: 8, y: 48, z: 8, hump: 4 }
+const ARC_LANDSCAPE = { x: 18, y: 30, z: 12, hump: 8 }
+
+function arcPosition(progress, portrait) {
+  const a = portrait ? ARC_PORTRAIT : ARC_LANDSCAPE
+  const p = THREE.MathUtils.clamp(progress, 0, 1)
+  return [(p * 2 - 1) * a.x, a.y + Math.sin(p * Math.PI) * a.hump, a.z]
+}
+
+// Satu benda langit: kind 'sun' (hanya siang hari) atau 'moon' (hanya malam hari).
+// Muncul/menghilang lewat crossfade di jam transisi (bukan tiba-tiba).
+function SkyBody({ kind, hour, portrait }) {
+  const isSun = kind === 'sun'
+  const radius = isSun ? 2.6 : 2.0
   const spinRef = useRef()
   const glowRef = useRef()
   const glowMatRef = useRef()
   const bodyMatRef = useRef()
   const glowTexture = useMemo(() => getGlowTexture(), [])
-  const isSun = kind === 'sun'
 
-  useEffect(() => {
-    const id = setInterval(() => setPhase(getSunPhase(new Date())), 30_000)
-    return () => clearInterval(id)
-  }, [])
+  const { sun, sunset } = getSunPhase(hour)
+  const strength = isSun ? sun : 1 - sun
+  // progres lintasan: matahari 05->19, bulan 19->05 (lewat tengah malam)
+  // Bulan masuk dari kiri saat senja (matahari turun di kanan) & keluar di kanan saat pagi.
+  const moonProgress = hour >= 19 ? (hour - 19) / 10 : hour < 5 ? (hour + 5) / 10 : hour < 12 ? 1 : 0
+  const progress = isSun ? (hour - 5) / 14 : moonProgress
+  const position = arcPosition(progress, portrait)
+  const color = isSun ? SUN_COLOR.clone().lerp(SUNSET_COLOR, sunset) : MOON_COLOR
+  const glow = isSun ? color : MOON_GLOW
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime
     if (spinRef.current) spinRef.current.rotation.y = t * 0.05
-    const active = isSun ? phase.sun : 1 - phase.sun // 1 = giliran dia bersinar
-    const strength = 0.3 + 0.7 * active
-    const color = isSun ? SUN_COLOR.clone().lerp(SUNSET_COLOR, phase.sunset) : MOON_COLOR
-    const glow = isSun ? color : MOON_GLOW
-    if (bodyMatRef.current) {
-      bodyMatRef.current.color.copy(color)
-      bodyMatRef.current.opacity = strength
-    }
-    if (glowMatRef.current) {
-      glowMatRef.current.color.copy(glow)
-      glowMatRef.current.opacity = 0.15 + 0.75 * active
-    }
+    if (bodyMatRef.current) bodyMatRef.current.opacity = strength
+    if (glowMatRef.current) glowMatRef.current.opacity = 0.9 * strength
     const pulse = 1 + Math.sin(t * 1.6 + (isSun ? 0 : 2)) * 0.05
     if (glowRef.current) glowRef.current.scale.setScalar(radius * 4.6 * pulse)
   })
 
   return (
-    <group position={position}>
+    <group position={position} visible={strength > 0.01}>
       <sprite ref={glowRef} renderOrder={0}>
-        <spriteMaterial ref={glowMatRef} map={glowTexture} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} />
+        <spriteMaterial ref={glowMatRef} color={glow} map={glowTexture} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} />
       </sprite>
       <group ref={spinRef}>
         <mesh renderOrder={1}>
           <icosahedronGeometry args={[radius, 1]} />
-          <meshBasicMaterial ref={bodyMatRef} transparent fog={false} toneMapped={false} />
+          <meshBasicMaterial ref={bodyMatRef} color={color} transparent fog={false} toneMapped={false} />
         </mesh>
       </group>
     </group>
   )
 }
-
-// Posisi matahari (koordinat dunia). Dibedakan HP (potret) vs desktop supaya tetap
-// masuk bingkai kamera (hanya visual; arah cahaya scene diatur terpisah di <directionalLight>).
-const SUN_POS_PORTRAIT = [6, 50, 8]
-const SUN_POS_LANDSCAPE = [16, 36, 12]
-// Bulan di sisi seberang matahari (cermin sumbu X).
-const MOON_POS_PORTRAIT = [-7, 50, 8]
-const MOON_POS_LANDSCAPE = [-16, 36, 12]
 
 // Billboard di laut sebelah utara pulau (koordinat lokal scene, sama seperti pulau & dermaga).
 // Gambar iklannya ikut `billboard.imageUrl` dari lib/maps.js (kosong = putih polos).
@@ -418,17 +440,18 @@ function usePortrait() {
 export default function IslandPreview3D({ billboard = null }) {
   const boxRef = useRef(null)
   const portrait = usePortrait()
-  const sunPos = portrait ? SUN_POS_PORTRAIT : SUN_POS_LANDSCAPE
-  const moonPos = portrait ? MOON_POS_PORTRAIT : MOON_POS_LANDSCAPE
+  const hour = useHour()
+  const look = getLook(hour)
 
   return (
     <div ref={boxRef} className="island-preview" aria-label="Preview pulau">
       <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 1, far: 1200, position: [0, 40, 25] }}>
-        <color attach="background" args={[C.ocean]} />
-        <hemisphereLight args={['#cfe9ff', '#1d5f94', 1.05]} />
+        <color attach="background" args={[look.ocean]} />
+        <hemisphereLight color={look.hemi[0]} groundColor={look.hemi[1]} intensity={look.hemi[2]} />
         <directionalLight
           position={[14, 26, 10]}
-          intensity={1.7}
+          color={look.dir[0]}
+          intensity={look.dir[1]}
           castShadow
           shadow-mapSize={[1024, 1024]}
           shadow-camera-left={-22}
@@ -439,11 +462,11 @@ export default function IslandPreview3D({ billboard = null }) {
           shadow-camera-far={80}
           shadow-bias={-0.0006}
         />
-        <Ocean />
+        <Ocean color={look.ocean} />
         <Scene portrait={portrait} />
         <IslandBillboard portrait={portrait} imageUrl={billboard?.imageUrl} />
-        <SkyBody kind="sun" position={sunPos} radius={2.6} />
-        <SkyBody kind="moon" position={moonPos} radius={2.0} />
+        <SkyBody kind="sun" hour={hour} portrait={portrait} />
+        <SkyBody kind="moon" hour={hour} portrait={portrait} />
         <Rig portrait={portrait} />
         <OrbitControls
           target={[0, 0.6, 0]}
