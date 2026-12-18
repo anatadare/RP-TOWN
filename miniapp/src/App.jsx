@@ -566,7 +566,7 @@ export default function App() {
       )}
 
       {!loading && !error && screen === 'map' && islandPreview && (
-        <IslandPreview3D key={activeMap.key} />
+        <IslandPreview3D key={activeMap.key} billboard={activeMap.billboard} />
       )}
 
       {!loading && !error && screen === 'map' && !islandPreview && activeMap.preview2d && (

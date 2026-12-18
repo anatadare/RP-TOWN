@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
+import AdBillboard from './Billboard3D'
 
 // ============================================================
 // Preview pulau kecil 3D untuk layar pemilih peta (di luar peta asli).
@@ -228,6 +229,123 @@ const HOUSES = [
   { x: 13.2, z: 6.4 },
 ]
 
+// ---------- Matahari (ikut jam asli di HP, jamnya sama dengan peta 3D asli) ----------
+// Pagi 05:00-06:30 matahari naik, siang penuh, senja 16:30-19:00 meredup jadi
+// oranye lalu berganti bulan. Disalin ringkas dari CelestialBody (TownMap3D.jsx)
+// supaya file peta asli tidak perlu diubah.
+function getSunPhase(date) {
+  const t = date.getHours() + date.getMinutes() / 60
+  const ramp = (a, b, x) => THREE.MathUtils.clamp((x - a) / (b - a), 0, 1)
+  let sun = 0
+  if (t >= 5 && t < 6.5) sun = ramp(5, 6.5, t)
+  else if (t >= 6.5 && t < 16.5) sun = 1
+  else if (t >= 16.5 && t < 19) sun = 1 - ramp(16.5, 19, t)
+  const inDusk = t >= 16.5 && t < 19
+  const inDawn = t >= 5 && t < 6.5
+  const sunset = inDusk ? ramp(16.5, 19, t) : inDawn ? 1 - ramp(5, 6.5, t) : 0
+  return { sun, sunset }
+}
+
+let glowTex = null
+function getGlowTexture() {
+  if (glowTex) return glowTex
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+  g.addColorStop(0, 'rgba(255,255,255,1)')
+  g.addColorStop(0.35, 'rgba(255,255,255,0.55)')
+  g.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, size, size)
+  glowTex = new THREE.CanvasTexture(canvas)
+  return glowTex
+}
+
+const SUN_COLOR = new THREE.Color('#fff3c4')
+const SUNSET_COLOR = new THREE.Color('#ff7a3d')
+const MOON_COLOR = new THREE.Color('#eaf1ff')
+const MOON_GLOW = new THREE.Color('#9fb8ff')
+
+// Satu benda langit: kind 'sun' atau 'moon'. Keduanya SELALU tampil; yang sesuai
+// jam (matahari siang, bulan malam) menyala penuh, yang satunya meredup.
+function SkyBody({ kind, position, radius }) {
+  const [phase, setPhase] = useState(() => getSunPhase(new Date()))
+  const spinRef = useRef()
+  const glowRef = useRef()
+  const glowMatRef = useRef()
+  const bodyMatRef = useRef()
+  const glowTexture = useMemo(() => getGlowTexture(), [])
+  const isSun = kind === 'sun'
+
+  useEffect(() => {
+    const id = setInterval(() => setPhase(getSunPhase(new Date())), 30_000)
+    return () => clearInterval(id)
+  }, [])
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime
+    if (spinRef.current) spinRef.current.rotation.y = t * 0.05
+    const active = isSun ? phase.sun : 1 - phase.sun // 1 = giliran dia bersinar
+    const strength = 0.3 + 0.7 * active
+    const color = isSun ? SUN_COLOR.clone().lerp(SUNSET_COLOR, phase.sunset) : MOON_COLOR
+    const glow = isSun ? color : MOON_GLOW
+    if (bodyMatRef.current) {
+      bodyMatRef.current.color.copy(color)
+      bodyMatRef.current.opacity = strength
+    }
+    if (glowMatRef.current) {
+      glowMatRef.current.color.copy(glow)
+      glowMatRef.current.opacity = 0.15 + 0.75 * active
+    }
+    const pulse = 1 + Math.sin(t * 1.6 + (isSun ? 0 : 2)) * 0.05
+    if (glowRef.current) glowRef.current.scale.setScalar(radius * 4.6 * pulse)
+  })
+
+  return (
+    <group position={position}>
+      <sprite ref={glowRef} renderOrder={0}>
+        <spriteMaterial ref={glowMatRef} map={glowTexture} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} />
+      </sprite>
+      <group ref={spinRef}>
+        <mesh renderOrder={1}>
+          <icosahedronGeometry args={[radius, 1]} />
+          <meshBasicMaterial ref={bodyMatRef} transparent fog={false} toneMapped={false} />
+        </mesh>
+      </group>
+    </group>
+  )
+}
+
+// Posisi matahari (koordinat dunia). Dibedakan HP (potret) vs desktop supaya tetap
+// masuk bingkai kamera (hanya visual; arah cahaya scene diatur terpisah di <directionalLight>).
+const SUN_POS_PORTRAIT = [6, 50, 8]
+const SUN_POS_LANDSCAPE = [16, 36, 12]
+// Bulan di sisi seberang matahari (cermin sumbu X).
+const MOON_POS_PORTRAIT = [-7, 50, 8]
+const MOON_POS_LANDSCAPE = [-16, 36, 12]
+
+// Billboard di laut sebelah utara pulau (koordinat lokal scene, sama seperti pulau & dermaga).
+// Gambar iklannya ikut `billboard.imageUrl` dari lib/maps.js (kosong = putih polos).
+const BILLBOARD_LOCAL = [-2, -8.8]
+const BILLBOARD_PANEL_WIDTH = 3.8
+
+function IslandBillboard({ portrait, imageUrl }) {
+  const footprint = useMemo(() => {
+    // lokal -> dunia (ikut translasi CENTER_X & putaran mode potret di <Scene>)
+    const lx = BILLBOARD_LOCAL[0] - CENTER_X
+    const lz = BILLBOARD_LOCAL[1]
+    const wx = portrait ? -lz : lx
+    const wz = portrait ? lx : lz
+    // AdBillboard memakai ukuran area (maxDim * 0.16 = lebar panel); y dipilih supaya dasar tiang pas di permukaan laut.
+    const maxDim = BILLBOARD_PANEL_WIDTH / 0.16
+    return { center: { x: wx, y: 0.2, z: wz }, size: { x: maxDim, y: 1, z: maxDim } }
+  }, [portrait])
+  return <AdBillboard footprint={footprint} offsetXFactor={0} offsetZFactor={0} imageUrl={imageUrl ?? null} />
+}
+
 function Scene({ portrait }) {
   return (
     // Mode potret: putar scene supaya dermaga memanjang ke bawah layar (lebih pas buat HP).
@@ -297,9 +415,11 @@ function usePortrait() {
   return portrait
 }
 
-export default function IslandPreview3D() {
+export default function IslandPreview3D({ billboard = null }) {
   const boxRef = useRef(null)
   const portrait = usePortrait()
+  const sunPos = portrait ? SUN_POS_PORTRAIT : SUN_POS_LANDSCAPE
+  const moonPos = portrait ? MOON_POS_PORTRAIT : MOON_POS_LANDSCAPE
 
   return (
     <div ref={boxRef} className="island-preview" aria-label="Preview pulau">
@@ -321,6 +441,9 @@ export default function IslandPreview3D() {
         />
         <Ocean />
         <Scene portrait={portrait} />
+        <IslandBillboard portrait={portrait} imageUrl={billboard?.imageUrl} />
+        <SkyBody kind="sun" position={sunPos} radius={2.6} />
+        <SkyBody kind="moon" position={moonPos} radius={2.0} />
         <Rig portrait={portrait} />
         <OrbitControls
           target={[0, 0.6, 0]}
