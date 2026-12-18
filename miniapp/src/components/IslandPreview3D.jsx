@@ -13,9 +13,11 @@ import * as THREE from 'three'
 // tidak disentuh sama sekali — baru dimuat saat pemain menekan "Jelajahi".
 // ============================================================
 
-// Preview ini dipakai untuk semua peta di pemilih peta. Set false untuk kembali
-// ke tampilan lama (preview 2D LPM / Peta 3D) tanpa ubah apa pun lagi.
-export const ISLAND_PREVIEW_ENABLED = true
+// Peta yang memakai preview pulau kecil ini (key dari lib/maps.js). Peta lain
+// tetap memakai preview lamanya (LPM = gambar 2D, lainnya = Peta 3D).
+// Kosongkan array ini untuk mematikan preview pulau sepenuhnya.
+const ISLAND_PREVIEW_MAP_KEYS = ['kawasan-pantai']
+export const hasIslandPreview = (mapKey) => ISLAND_PREVIEW_MAP_KEYS.includes(mapKey)
 
 const TOP_INSET = 130 // area header + pemilih peta di atas (px)
 const BOTTOM_INSET = 84 // bottom nav (px)

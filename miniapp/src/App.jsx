@@ -9,7 +9,7 @@ import Market from './components/Market'
 import { requestKuaInvite, kuaInviteErrorMessage } from './lib/kua'
 import TownMap3D from './components/TownMap3D'
 import MapPreview2D from './components/MapPreview2D'
-import IslandPreview3D, { ISLAND_PREVIEW_ENABLED } from './components/IslandPreview3D'
+import IslandPreview3D, { hasIslandPreview } from './components/IslandPreview3D'
 import TownWalk from './components/TownWalk'
 import HousingDistrict from './components/HousingDistrict'
 import BuildingSearch from './components/BuildingSearch'
@@ -228,6 +228,7 @@ export default function App() {
 
   const phase = useMemo(getWorldPhase, [])
   const activeMap = useMemo(() => getMapByKey(activeMapKey), [activeMapKey])
+  const islandPreview = hasIslandPreview(activeMap.key) // pulau kecil 3D cuma buat Kawasan Pantai
 
   // Karakter yang dipakai di mode Jelajahi = karakter yang dipilih citizen
   // pas pertama gabung (lihat CharacterSelect); fallback ke default kalau
@@ -548,7 +549,7 @@ export default function App() {
             ))}
           </div>
 
-          {!ISLAND_PREVIEW_ENABLED && !activeMap.preview2d && <BuildingSearch
+          {!islandPreview && !activeMap.preview2d && <BuildingSearch
             key={activeMapKey}
             buildings={buildingDirectory}
             mapName={activeMap.name}
@@ -564,15 +565,15 @@ export default function App() {
         <Landing citizen={citizen} phase={phase} />
       )}
 
-      {!loading && !error && screen === 'map' && ISLAND_PREVIEW_ENABLED && (
+      {!loading && !error && screen === 'map' && islandPreview && (
         <IslandPreview3D key={activeMap.key} />
       )}
 
-      {!loading && !error && screen === 'map' && !ISLAND_PREVIEW_ENABLED && activeMap.preview2d && (
+      {!loading && !error && screen === 'map' && !islandPreview && activeMap.preview2d && (
         <MapPreview2D key={activeMap.key} src={activeMap.preview2d} billboard={activeMap.billboard} />
       )}
 
-      {!loading && !error && screen === 'map' && !ISLAND_PREVIEW_ENABLED && !activeMap.preview2d && (
+      {!loading && !error && screen === 'map' && !islandPreview && !activeMap.preview2d && (
         <TownMap3D
           mapKey={activeMap.key}
           modelUrl={activeMap.modelUrl}
