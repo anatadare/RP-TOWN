@@ -24,6 +24,8 @@ const ELEVATION = THREE.MathUtils.degToRad(58) // sudut kamera dari permukaan la
 // Panjang & lebar area yang harus muat di layar (satuan dunia).
 const SPAN_LONG = 27
 const SPAN_CROSS = 23
+// Makin besar = pulau makin kecil di layar (banyak laut di sekelilingnya, seperti referensi).
+const FIT_MARGIN = 1.7
 const CENTER_X = 7 // titik tengah isi scene di sumbu X (pulau di kiri, rumah air di kanan)
 
 const WATER_Y = 0
@@ -48,7 +50,7 @@ const C = {
 // ---------- Laut ----------
 function Ocean() {
   const geo = useMemo(() => {
-    const g = new THREE.PlaneGeometry(170, 170, 56, 56)
+    const g = new THREE.PlaneGeometry(420, 420, 110, 110)
     g.rotateX(-Math.PI / 2)
     g.userData.base = g.attributes.position.array.slice()
     return g
@@ -266,7 +268,7 @@ function Rig({ portrait }) {
     const distW = spanH / 2 / Math.tan(hfov / 2)
     const neededV = spanV * Math.sin(ELEVATION) + 5 // tinggi tampak di layar (dengan tinggi rumah)
     const distV = (neededV / (2 * Math.tan(vfov / 2))) * (size.height / availH)
-    const dist = Math.max(distW, distV)
+    const dist = Math.max(distW, distV) * FIT_MARGIN
 
     camera.position.set(0, Math.sin(ELEVATION) * dist, Math.cos(ELEVATION) * dist)
     camera.lookAt(0, 0.6, 0)
@@ -299,7 +301,7 @@ export default function IslandPreview3D() {
 
   return (
     <div ref={boxRef} className="island-preview" aria-label="Preview pulau">
-      <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 1, far: 600, position: [0, 40, 25] }}>
+      <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 1, far: 1200, position: [0, 40, 25] }}>
         <color attach="background" args={[C.ocean]} />
         <hemisphereLight args={['#cfe9ff', '#1d5f94', 1.05]} />
         <directionalLight
@@ -325,8 +327,8 @@ export default function IslandPreview3D() {
           dampingFactor={0.08}
           minPolarAngle={0.25}
           maxPolarAngle={1.3}
-          minDistance={14}
-          maxDistance={70}
+          minDistance={16}
+          maxDistance={130}
         />
       </Canvas>
     </div>
