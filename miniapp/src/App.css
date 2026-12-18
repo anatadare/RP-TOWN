@@ -2982,6 +2982,16 @@ body {
   border-color: rgba(234, 246, 255, 0.35);
 }
 
+/* ===== Preview pulau kecil 3D (pemilih peta) ===== */
+.island-preview {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  background: #0b78c2;
+}
+.island-preview canvas { display: block; }
+
 /* ===== Preview peta 2D (LPM) ===== */
 .map2d-viewport {
   position: absolute;

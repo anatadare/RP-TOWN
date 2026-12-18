@@ -9,6 +9,7 @@ import Market from './components/Market'
 import { requestKuaInvite, kuaInviteErrorMessage } from './lib/kua'
 import TownMap3D from './components/TownMap3D'
 import MapPreview2D from './components/MapPreview2D'
+import IslandPreview3D, { ISLAND_PREVIEW_ENABLED } from './components/IslandPreview3D'
 import TownWalk from './components/TownWalk'
 import HousingDistrict from './components/HousingDistrict'
 import BuildingSearch from './components/BuildingSearch'
@@ -547,7 +548,7 @@ export default function App() {
             ))}
           </div>
 
-          {!activeMap.preview2d && <BuildingSearch
+          {!ISLAND_PREVIEW_ENABLED && !activeMap.preview2d && <BuildingSearch
             key={activeMapKey}
             buildings={buildingDirectory}
             mapName={activeMap.name}
@@ -563,11 +564,15 @@ export default function App() {
         <Landing citizen={citizen} phase={phase} />
       )}
 
-      {!loading && !error && screen === 'map' && activeMap.preview2d && (
+      {!loading && !error && screen === 'map' && ISLAND_PREVIEW_ENABLED && (
+        <IslandPreview3D key={activeMap.key} />
+      )}
+
+      {!loading && !error && screen === 'map' && !ISLAND_PREVIEW_ENABLED && activeMap.preview2d && (
         <MapPreview2D key={activeMap.key} src={activeMap.preview2d} billboard={activeMap.billboard} />
       )}
 
-      {!loading && !error && screen === 'map' && !activeMap.preview2d && (
+      {!loading && !error && screen === 'map' && !ISLAND_PREVIEW_ENABLED && !activeMap.preview2d && (
         <TownMap3D
           mapKey={activeMap.key}
           modelUrl={activeMap.modelUrl}
