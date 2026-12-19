@@ -351,8 +351,8 @@ function SkyBody({ kind, hour, portrait }) {
 
 // Billboard di laut sebelah utara pulau (koordinat lokal scene, sama seperti pulau & dermaga).
 // Gambar iklannya ikut `billboard.imageUrl` dari lib/maps.js (kosong = putih polos).
-const BILLBOARD_LOCAL = [-2, -8.8]
-const BILLBOARD_PANEL_WIDTH = 3.8
+const BILLBOARD_LOCAL = [-2, -9.6]
+const BILLBOARD_PANEL_WIDTH = 7 // lebar panel (satuan dunia); makin besar = billboard makin besar
 
 function IslandBillboard({ portrait, imageUrl }) {
   const footprint = useMemo(() => {
@@ -363,7 +363,9 @@ function IslandBillboard({ portrait, imageUrl }) {
     const wz = portrait ? lx : lz
     // AdBillboard memakai ukuran area (maxDim * 0.16 = lebar panel); y dipilih supaya dasar tiang pas di permukaan laut.
     const maxDim = BILLBOARD_PANEL_WIDTH / 0.16
-    return { center: { x: wx, y: 0.2, z: wz }, size: { x: maxDim, y: 1, z: maxDim } }
+    // AdBillboard menaruh dasar tiang di center.y - size.y/2 + maxDim*0.01; dibalik di sini supaya dasarnya pas di laut.
+    const baseY = -0.05
+    return { center: { x: wx, y: baseY + 0.5 - maxDim * 0.01, z: wz }, size: { x: maxDim, y: 1, z: maxDim } }
   }, [portrait])
   return <AdBillboard footprint={footprint} offsetXFactor={0} offsetZFactor={0} imageUrl={imageUrl ?? null} />
 }
@@ -395,10 +397,47 @@ function Scene({ portrait }) {
   )
 }
 
-// Atur kamera supaya seluruh scene muat di area kosong (di antara header & bottom nav)
-function Rig({ portrait }) {
-  const { camera, size } = useThree()
+// Pose kamera. JAUH = seluruh pulau muat di layar (sudut tinggi). DEKAT = hasil zoom
+// saat peta diketuk: lebih dekat & sudut rendah (horizon kelihatan), sudut serendah
+// batas OrbitControls (maxPolarAngle). Jaraknya = jarak yang membuat lebar terlihat = NEAR_WIDTH_*.
+const TARGET = new THREE.Vector3(0, 0.6, 0)
+const FAR_POLAR = Math.PI / 2 - ELEVATION
+const NEAR_POLAR = 1.3 // rad dari atas; = maxPolarAngle di OrbitControls
+// Lebar dunia yang terlihat di layar saat zoom (di bidang target). Dihitung dari LEBAR layar,
+// bukan dari jarak jauh, supaya pulau + rumah air + billboard muat sama baiknya di HP pendek/tinggi.
+const NEAR_WIDTH_PORTRAIT = 28
+const NEAR_WIDTH_LANDSCAPE = 36
+const NEAR_MIN_DIST = 16
+const ZOOM_MS = 1000
 
+const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
+const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
+
+// Atur kamera: muat di area kosong (di antara header & bottom nav) + animasi zoom
+// jauh <-> dekat saat `zoomed` berubah.
+function CameraRig({ portrait, zoomed }) {
+  const { camera, size, controls } = useThree()
+  const fit = useRef(60)
+  const near = useRef(40)
+  const anim = useRef(null)
+  const zoomedRef = useRef(zoomed)
+  const mounted = useRef(false)
+
+  const place = (r, polar, az) => {
+    camera.position.set(
+      TARGET.x + r * Math.sin(polar) * Math.sin(az),
+      TARGET.y + r * Math.cos(polar),
+      TARGET.z + r * Math.sin(polar) * Math.cos(az),
+    )
+    camera.lookAt(TARGET)
+    if (controls) controls.update()
+  }
+  const poseFor = (z) =>
+    z
+      ? { r: near.current, polar: NEAR_POLAR }
+      : { r: fit.current, polar: FAR_POLAR }
+
+  // ukuran layar / orientasi berubah: hitung ulang jarak "muat" lalu langsung pindah (tanpa animasi)
   useLayoutEffect(() => {
     const availH = Math.max(120, size.height - TOP_INSET - BOTTOM_INSET)
     const vfov = THREE.MathUtils.degToRad(camera.fov)
@@ -410,18 +449,57 @@ function Rig({ portrait }) {
     const distW = spanH / 2 / Math.tan(hfov / 2)
     const neededV = spanV * Math.sin(ELEVATION) + 5 // tinggi tampak di layar (dengan tinggi rumah)
     const distV = (neededV / (2 * Math.tan(vfov / 2))) * (size.height / availH)
-    const dist = Math.max(distW, distV) * FIT_MARGIN
-
-    camera.position.set(0, Math.sin(ELEVATION) * dist, Math.cos(ELEVATION) * dist)
-    camera.lookAt(0, 0.6, 0)
-    camera.userData.fitDist = dist
+    fit.current = Math.max(distW, distV) * FIT_MARGIN
+    const visibleW = portrait ? NEAR_WIDTH_PORTRAIT : NEAR_WIDTH_LANDSCAPE
+    near.current = THREE.MathUtils.clamp(visibleW / (2 * Math.tan(hfov / 2)), NEAR_MIN_DIST, fit.current * 0.95)
 
     // geser tampilan supaya pulau berada di tengah area kosong, bukan di tengah layar penuh
     camera.aspect = aspect
     const shift = (TOP_INSET - BOTTOM_INSET) / 2
     camera.setViewOffset(size.width, size.height, 0, -shift, size.width, size.height)
     camera.updateProjectionMatrix()
-  }, [camera, size, portrait])
+
+    anim.current = null
+    if (controls) controls.enabled = true
+    const { r, polar } = poseFor(zoomedRef.current)
+    place(r, polar, 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camera, size, portrait, controls])
+
+  // diketuk: animasikan dari posisi kamera SEKARANG (boleh sudah diputar user) ke pose tujuan
+  useEffect(() => {
+    zoomedRef.current = zoomed
+    if (!mounted.current) {
+      mounted.current = true
+      return
+    }
+    const off = camera.position.clone().sub(TARGET)
+    const from = {
+      r: off.length(),
+      polar: Math.acos(THREE.MathUtils.clamp(off.y / off.length(), -1, 1)),
+      az: Math.atan2(off.x, off.z),
+    }
+    const to = poseFor(zoomed)
+    anim.current = { from, to: { ...to, az: 0 }, t0: performance.now() }
+    if (controls) controls.enabled = false
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoomed])
+
+  useFrame(() => {
+    const an = anim.current
+    if (!an) return
+    const k = Math.min(1, (performance.now() - an.t0) / ZOOM_MS)
+    const e = easeInOut(k)
+    place(
+      an.from.r + (an.to.r - an.from.r) * e,
+      an.from.polar + (an.to.polar - an.from.polar) * e,
+      lerpAngle(an.from.az, an.to.az, e),
+    )
+    if (k >= 1) {
+      anim.current = null
+      if (controls) controls.enabled = true
+    }
+  })
 
   return null
 }
@@ -442,9 +520,35 @@ export default function IslandPreview3D({ billboard = null }) {
   const portrait = usePortrait()
   const hour = useHour()
   const look = getLook(hour)
+  const [zoomed, setZoomed] = useState(false)
+
+  // Ketukan = jari/mouse naik di titik yang hampir sama dengan saat turun & singkat.
+  // Geseran (memutar) dan cubit 2 jari TIDAK dihitung ketukan.
+  const tap = useRef(null)
+  const onPointerDown = (e) => {
+    if (tap.current) tap.current.multi = true // jari ke-2 = cubit
+    else tap.current = { x: e.clientX, y: e.clientY, t: performance.now(), multi: false }
+  }
+  const onPointerUp = (e) => {
+    const d = tap.current
+    tap.current = null
+    if (!d || d.multi) return
+    const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y)
+    if (moved < 8 && performance.now() - d.t < 400) setZoomed((z) => !z)
+  }
+  const onPointerCancel = () => {
+    tap.current = null
+  }
 
   return (
-    <div ref={boxRef} className="island-preview" aria-label="Preview pulau">
+    <div
+      ref={boxRef}
+      className="island-preview"
+      aria-label="Preview pulau"
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+    >
       <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 1, far: 1200, position: [0, 40, 25] }}>
         <color attach="background" args={[look.ocean]} />
         <hemisphereLight color={look.hemi[0]} groundColor={look.hemi[1]} intensity={look.hemi[2]} />
@@ -467,15 +571,16 @@ export default function IslandPreview3D({ billboard = null }) {
         <IslandBillboard portrait={portrait} imageUrl={billboard?.imageUrl} />
         <SkyBody kind="sun" hour={hour} portrait={portrait} />
         <SkyBody kind="moon" hour={hour} portrait={portrait} />
-        <Rig portrait={portrait} />
+        <CameraRig portrait={portrait} zoomed={zoomed} />
         <OrbitControls
+          makeDefault
           target={[0, 0.6, 0]}
           enablePan={false}
           enableDamping
           dampingFactor={0.08}
           minPolarAngle={0.25}
           maxPolarAngle={1.3}
-          minDistance={16}
+          minDistance={14}
           maxDistance={130}
         />
       </Canvas>
