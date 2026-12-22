@@ -36,7 +36,13 @@ export function solveOrbitCamera({ tx, ty, tz, yaw, pitch, dist, curDist, delta,
   const yHigh = Math.max(ty, ty + dirY * dist) + 0.2
   const hit2D = world.castWalls2D(tx, tz, tx + dirX * dist, tz + dirZ * dist, yLow, yHigh)
   const hLen = Math.max(0.5, dist * cp)
-  const wanted2D = hit2D >= 1 ? dist : dist * Math.max(CAM_MIN_DIST / dist, hit2D - CAM_MARGIN / hLen)
+  // Penghalang lebih dekat dari jarak minimum (mis. bangku booth mepet
+  // dinding): berhenti sebelum penghalang, jangan menembusnya demi
+  // jarak minimum.
+  const wanted2D =
+    hit2D >= 1
+      ? dist
+      : Math.min(dist * Math.max(CAM_MIN_DIST / dist, hit2D - CAM_MARGIN / hLen), hit2D * dist * 0.9)
 
   // cast segmen 3D (dinding + slab lantai/plafon + collider furnitur)
   const hit3D = world.castSegment3D
@@ -51,7 +57,7 @@ export function solveOrbitCamera({ tx, ty, tz, yaw, pitch, dist, curDist, delta,
       ? dist
       : hitDist3D - CAM_MARGIN >= CAM_MIN_DIST
         ? hitDist3D - CAM_MARGIN
-        : Math.max(CAM_MIN_DIST, hitDist3D * 0.85)
+        : hitDist3D * 0.85
 
   const wantedDist = Math.min(dist, wanted2D, wanted3D)
   let nextDist = curDist === undefined || curDist === null ? wantedDist : curDist

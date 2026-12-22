@@ -34,6 +34,15 @@ import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
 import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors } from '../lib/havenBar'
+import {
+  SEATED_CAM_TARGET_LIFT,
+  SEATED_LOOK_DROP,
+  SEAT_POPUP_KEEP_DIST,
+  isTapGesture,
+  pickSeatFromTap,
+  seatedCamDist,
+  shouldStand,
+} from '../lib/havenSeatUx'
 import { collectCullables, updateCullables, revealQueued, primeCullables } from '../lib/lpmPerf'
 import { raiseTrees } from '../lib/treeRaise'
 import {
@@ -561,6 +570,7 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       ty: spawn.y + 1.35,
       tz: spawn.z,
       curDist: inp.dist,
+      camDistWanted: inp.dist,
       anim: null,
       seated: null,
       seatPhase: null,
@@ -588,7 +598,7 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
 
     if (inp.reset) {
       inp.reset = false
-      if (seatRef) { seatRef.seated = null; seatRef.toggle = false }
+      if (seatRef) { seatRef.seated = null; seatRef.toggle = false; seatRef.chosen = null }
       if (onSeatChange) onSeatChange(null)
       stateRef.current = init()
       return
@@ -609,28 +619,25 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     else if (camPreset) inp.pitch = THREE.MathUtils.clamp(inp.pitch, camPreset.minPitch, camPreset.maxPitch)
 
     // ---- duduk di sofa/kursi/stool THE HAVEN --------------------------------
-    // Tombol Duduk/Berdiri (HP) atau E/F (keyboard) menaruh toggle di
-    // seatRef; titik duduk terdekat diisi HavenSeatWatcher. Saat duduk
-    // fisika gerak dilewati; bergerak kuat, lompat, atau toggle lagi
-    // membuat karakter berdiri di titik keluar kursi itu.
+    // Popup Duduk (setelah furniture diklik, lihat HavenSeatWatcher) atau
+    // E/F menaruh toggle + titik duduk pilihan di seatRef. Tidak ada popup
+    // atau tombol Berdiri (instruksi user 23 Des 2026): berdiri otomatis
+    // saat analog/WASD digerakkan atau lompat, di titik keluar kursi itu.
     if (seatRef?.toggle) {
       seatRef.toggle = false
-      if (!s.seated && seatRef.near && p.grounded) {
-        s.seated = seatRef.near
+      const target = seatRef.chosen || seatRef.near
+      seatRef.chosen = null
+      if (!s.seated && target && p.grounded) {
+        s.seated = target
         s.seatPhase = 'sitting'
         s.seatTimer = 0.95
         p.x = s.seated.x; p.y = s.seated.y; p.z = s.seated.z
         p.yaw = s.seated.yaw; p.vy = 0; p.speed = 0; p.grounded = true
         seatRef.seated = s.seated
-        if (onSeatChange) onSeatChange({ seated: s.seated })
-      } else if (s.seated && s.seatPhase === 'seated') {
-        s.seatPhase = 'standing'
-        s.seatTimer = 0.7
-        p.x = s.seated.exitX; p.y = s.seated.floorY; p.z = s.seated.exitZ
-        p.yaw = s.seated.yaw; p.vy = 0; p.speed = 0; p.grounded = true
+        if (onSeatChange) onSeatChange(null) // popup Duduk tutup, tanpa popup Berdiri
       }
     }
-    if (s.seated && s.seatPhase === 'seated' && (len > 0.35 || inp.jump)) {
+    if (s.seated && s.seatPhase === 'seated' && shouldStand(len, inp.jump)) {
       inp.jump = false
       s.seatPhase = 'standing'
       s.seatTimer = 0.7
@@ -750,7 +757,13 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     const ky = 1 - Math.exp(-7 * delta)
     s.tx += (p.x - s.tx) * kx
     s.tz += (p.z - s.tz) * kx
-    s.ty += (p.y + (s.seated ? 1.05 : 1.35) - s.ty) * ky
+    // Saat duduk target orbit dinaikkan di atas collider furniture
+    // (lib/havenSeatUx.js): target lama ada di dalam collider sandaran
+    // sofa/kursi sehingga kamera ditarik ke 0,30 m, sedangkan stool tanpa
+    // sandaran bebas. Jarak duduk dibuat seimbang sama buat semua tipe.
+    s.ty += (p.y + (s.seated ? SEATED_CAM_TARGET_LIFT : 1.35) - s.ty) * ky
+    const distTarget = s.seated ? seatedCamDist(s.seated.type) : inp.dist
+    s.camDistWanted += (distTarget - s.camDistWanted) * (1 - Math.exp(-3.5 * delta))
 
     // Camera collision (lib/cameraCollision.js): kamera ditarik mendekat
     // sebelum menembus dinding/slab lantai/plafon, dan tidak lagi terangkat
@@ -758,7 +771,7 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     // HAVEN. Mendekat langsung, menjauh pelan-pelan biar gak "loncat".
     const cam = solveOrbitCamera({
       tx: s.tx, ty: s.ty, tz: s.tz,
-      yaw: inp.yaw, pitch: inp.pitch, dist: inp.dist,
+      yaw: inp.yaw, pitch: inp.pitch, dist: s.camDistWanted,
       curDist: s.curDist, delta, world,
     })
     s.curDist = cam.dist
@@ -811,7 +824,9 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       camera.lookAt(p.x, headY, p.z)
     } else {
       camera.position.set(camX, camY, camZ)
-      camera.lookAt(s.tx, s.ty, s.tz)
+      // titik pandang duduk diturunkan dari target orbit yang tinggi supaya
+      // karakter tetap di tengah layar dan orang di sekitarnya kelihatan
+      camera.lookAt(s.tx, s.ty - (s.seated ? SEATED_LOOK_DROP : 0), s.tz)
     }
 
     // ---- tajuk pohon memudar kalau kamera/kepala di dalamnya ------------------------
@@ -1267,17 +1282,31 @@ function DistanceCuller({ root, selfRef, spawn }) {
 }
 
 
-// Pencari titik duduk THE HAVEN terdekat: dicek 5x/detik, jarak datar
-// maks 1,7 m dan selisih lantai maks 1,3 m. Hasilnya disimpan di seatRef
-// (dibaca WalkPlayer saat tombol Duduk ditekan) dan dilaporkan ke HUD
-// hanya saat berubah, jadi tidak ada setState per frame.
+// Titik duduk THE HAVEN. Popup Duduk TIDAK muncul otomatis saat dekat
+// furniture (instruksi user 23 Des 2026): popup hanya muncul setelah
+// furniture diklik/di-tap, dan yang dipilih titik duduk terdekat dengan
+// karakter dalam jangkauan (lib/havenSeatUx.js). Klik di tempat lain
+// menutup popup, menjauh dari furniture juga menutupnya. seatRef.near
+// tetap diisi diam-diam 5x/detik buat jalan pintas keyboard E/F.
 function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi }) {
   const seats = useMemo(() => collectHavenSeats(root), [root])
-  const state = useRef({ acc: 0, uiKey: '' })
-  useEffect(() => () => {
-    seatRef.near = null
-    if (!seatRef.seated && onSeatUi) onSeatUi(null)
-  }, [seatRef, onSeatUi])
+  const camera = useThree((s) => s.camera)
+  const state = useRef({ acc: 0 })
+  useEffect(() => {
+    seatRef.tap = (ndcX, ndcY) => {
+      if (seatRef.seated) return null
+      const me = selfRef.current
+      const dir = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera).sub(camera.position).normalize()
+      const pick = pickSeatFromTap(seats, me, camera.position, dir)
+      if (onSeatUi) onSeatUi(pick ? { near: pick } : null)
+      return pick
+    }
+    return () => {
+      seatRef.tap = null
+      seatRef.near = null
+      if (onSeatUi) onSeatUi(null)
+    }
+  }, [seats, camera, selfRef, seatRef, onSeatUi])
   useFrame((_, delta) => {
     state.current.acc += delta
     if (state.current.acc < 0.2) return
@@ -1292,11 +1321,10 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi }) {
       if (dist < bestDist) { best = seat; bestDist = dist }
     }
     seatRef.near = best
-    const ui = seatRef.seated ? { seated: seatRef.seated } : best ? { near: best } : null
-    const key = ui ? `${ui.seated ? 'seated' : 'near'}:${(ui.seated || ui.near).id}` : ''
-    if (key !== state.current.uiKey) {
-      state.current.uiKey = key
-      if (onSeatUi) onSeatUi(ui)
+    const popup = seatRef.popup
+    if (popup && (seatRef.seated || Math.abs(me.y - popup.floorY) > 1.3 ||
+      Math.hypot(me.x - popup.x, me.z - popup.z) > SEAT_POPUP_KEEP_DIST)) {
+      if (onSeatUi) onSeatUi(null)
     }
   })
   return null
@@ -1537,7 +1565,7 @@ function LpmMapBackdrop({ modelUrl, houseNumber, sky }) {
 // tombol lompat, plus keyboard (WASD/panah, Shift lari, Spasi lompat) &
 // mouse (drag = putar kamera, roda = zoom) buat dites di desktop.
 // ---------------------------------------------------------------------------
-function WalkControls({ inputRef, minPitch = CAM_MIN_PITCH, maxPitch = CAM_MAX_PITCH }) {
+function WalkControls({ inputRef, minPitch = CAM_MIN_PITCH, maxPitch = CAM_MAX_PITCH, onTap = null }) {
   const zoneRef = useRef(null)
   const baseRef = useRef(null)
   const knobRef = useRef(null)
@@ -1614,7 +1642,7 @@ function WalkControls({ inputRef, minPitch = CAM_MIN_PITCH, maxPitch = CAM_MAX_P
     const isMove = e.pointerType !== 'mouse' && e.clientX - rect.left < rect.width * 0.45
     const hasMove = [...pointers.current.values()].some((v) => v.role === 'move')
     const role = isMove && !hasMove ? 'move' : 'look'
-    pointers.current.set(e.pointerId, { role, x: e.clientX, y: e.clientY, ox: e.clientX, oy: e.clientY })
+    pointers.current.set(e.pointerId, { role, x: e.clientX, y: e.clientY, ox: e.clientX, oy: e.clientY, t0: performance.now() })
     if (role === 'move') showJoystick(e.clientX, e.clientY)
   }
 
@@ -1648,6 +1676,18 @@ function WalkControls({ inputRef, minPitch = CAM_MIN_PITCH, maxPitch = CAM_MAX_P
     if (!ptr) return
     pointers.current.delete(e.pointerId)
     if (ptr.role === 'move') hideJoystick()
+    // Tap/klik diam (bukan drag kamera, bukan geser analog) diteruskan
+    // sebagai klik furniture: popup Duduk hanya muncul dari sini.
+    if (e.type === 'pointerup' && onTap && isTapGesture({
+      dx: e.clientX - ptr.ox,
+      dy: e.clientY - ptr.oy,
+      durationMs: performance.now() - ptr.t0,
+    })) {
+      const rect = zoneRef.current?.getBoundingClientRect()
+      if (rect?.width && rect?.height) {
+        onTap(((e.clientX - rect.left) / rect.width) * 2 - 1, -(((e.clientY - rect.top) / rect.height) * 2 - 1))
+      }
+    }
   }
 
   // Kamera dikunci: inp.dist gak pernah diubah lagi di sini (jarak zoom
@@ -1717,18 +1757,21 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
   const [nearHouse, setNearHouse] = useState(null) // { key, number } | null
   const [returnSpot, setReturnSpot] = useState(null) // posisi di luar pas mau masuk -> tempat muncul lagi pas keluar
   // Duduk di THE HAVEN: seatRef dibaca WalkPlayer/HavenSeatWatcher,
-  // seatUi cuma buat tombol Duduk/Berdiri di HUD.
-  const seatRef = useRef({ near: null, seated: null, toggle: false })
+  // seatUi cuma popup Duduk di HUD (muncul setelah furniture diklik,
+  // tidak ada popup Berdiri; berdiri lewat analog/WASD/lompat).
+  const seatRef = useRef({ near: null, seated: null, toggle: false, chosen: null, popup: null, tap: null })
   const [seatUi, setSeatUi] = useState(null)
   const handleSeatUi = useCallback((ui) => {
+    seatRef.current.popup = ui?.near || null
     setSeatUi((prev) => {
-      const prevKey = prev ? `${prev.seated ? 'seated' : 'near'}:${(prev.seated || prev.near).id}` : ''
-      const nextKey = ui ? `${ui.seated ? 'seated' : 'near'}:${(ui.seated || ui.near).id}` : ''
+      const prevKey = prev?.near?.id || ''
+      const nextKey = ui?.near?.id || ''
       return prevKey === nextKey ? prev : ui
     })
   }, [])
   const toggleSeat = useCallback(() => {
     hapticSelect()
+    seatRef.current.chosen = seatRef.current.popup || seatRef.current.near
     seatRef.current.toggle = true
   }, [])
   const [interiorInfo, setInteriorInfo] = useState({ room: null, emoji: null, atDoor: false, door: null })
@@ -2035,7 +2078,12 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
       if ((e.code !== 'KeyE' && e.code !== 'KeyF') || e.repeat) return
       const t = e.target
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-      doorActionRef.current?.()
+      if (doorActionRef.current) {
+        doorActionRef.current()
+      } else if (seatRef.current.near && !seatRef.current.seated) {
+        // jalan pintas keyboard: duduk di titik terdekat tanpa popup
+        toggleSeat()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -2200,21 +2248,20 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
         inputRef={inputRef}
         minPitch={rpCam ? RP_MIN_PITCH : interior ? INTERIOR_CAM.minPitch : CAM_MIN_PITCH}
         maxPitch={rpCam ? RP_MAX_PITCH : interior ? INTERIOR_CAM.maxPitch : CAM_MAX_PITCH}
+        onTap={!interior && !rpCam ? (ndcX, ndcY) => seatRef.current.tap?.(ndcX, ndcY) : null}
       />
 
       {/* transisi masuk/keluar rumah: layar hitam yang memudar */}
       <div key={interior ? `in-${interior.key}` : 'out'} className="walk-fade" />
 
-      {/* Tombol duduk THE HAVEN: muncul dekat sofa/kursi/stool, berubah
-          jadi Berdiri saat karakter lagi duduk. */}
-      {!interior && seatUi && ready && !rpCam && (
-        <div className="walk-enter-popup walk-seat-popup" role="dialog" aria-label={(seatUi.seated || seatUi.near).label}>
-          <div className="walk-enter-title">🪑 {(seatUi.seated || seatUi.near).label}</div>
-          <div className="walk-enter-sub">
-            {seatUi.seated ? 'Bergerak atau lompat juga bisa buat berdiri' : 'Tekan tombol ini atau E/F buat duduk'}
-          </div>
+      {/* Popup duduk THE HAVEN: hanya muncul setelah furniture diklik,
+          tidak ada popup Berdiri (berdiri lewat analog/WASD/lompat). */}
+      {!interior && seatUi?.near && ready && !rpCam && (
+        <div className="walk-enter-popup walk-seat-popup" role="dialog" aria-label={seatUi.near.label}>
+          <div className="walk-enter-title">🪑 {seatUi.near.label}</div>
+          <div className="walk-enter-sub">Tekan tombol ini atau E/F buat duduk</div>
           <button type="button" className="walk-enter-btn" onClick={toggleSeat}>
-            {seatUi.seated ? 'Berdiri' : 'Duduk'}
+            Duduk
           </button>
         </div>
       )}
