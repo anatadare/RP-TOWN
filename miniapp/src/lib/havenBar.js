@@ -48,6 +48,28 @@ export const HAVEN_LAYOUT = {
   },
 }
 
+// Presisi duduk (screenshot HP user 23 Des 2026, semua kursi & sofa):
+// pose akhir SitDown karakter Quaternius (skala tinggi 1,75 m, diukur dari
+// tulang Hips/UpperLeg/LowerLeg/Foot di file .glb) menaruh pinggul hanya
+// 0,30 m di atas root dan 0,22 m di belakang root, underside pantat/paha
+// ~0,22 m di atas root, betis vertikal di root. Rumus lama root =
+// permukaan dudukan - 0,48 membuat pinggul 0,18 m DI BAWAH permukaan,
+// makanya badan tenggelam terpotong di sofa/kursi/stool. Root sekarang
+// permukaan - 0,22 (pantat tepat menyentuh dudukan), dan root digeser ke
+// depan per tipe supaya pinggul di atas dudukan dan betis tidak masuk ke
+// badan sofa/bangku yang dalam (sofa 1,19 m, paha karakter cuma 0,23 m,
+// jadi duduknya di tepi depan dudukan seperti anak kecil di sofa besar).
+export const HAVEN_SEAT_POSE = {
+  hipsAboveRoot: 0.30,
+  hipsBehindRoot: 0.22,
+  buttAboveRoot: 0.22,
+  rootDrop: 0.22,
+  shinRadius: 0.06,
+  torsoBack: 0.16,
+  halfBodyWidth: 0.25,
+  forwardByKind: { sofa: 0.57, rooftop: 0.60, booth: 0.44, kursi: 0.18, stool: 0.22 },
+}
+
 function buildHavenModel() {
 // ---------- procedural textures ----------
 function canvasTex(w,h,draw,rx,ry){
@@ -198,10 +220,20 @@ function registerFurniture(label, x, z, w, d, yBase = 0, ry = 0) {
   const hw = (w * c + d * sn) / 2, hd = (w * sn + d * c) / 2
   FURNITURE.push({ label, x1: x - hw, x2: x + hw, z1: z - hd, z2: z + hd, yBase })
 }
-function addSeat(label, type, x, y, z, ry, seatH, exitRy = ry, exitDist = 0.9) {
+// opts (satuan model): kind buat geser root per tipe, back/front = jarak
+// titik duduk ke tepi belakang/depan permukaan dudukan, baseFront = jarak
+// ke muka badan furniture yang solid sampai lantai (betis harus di depan
+// itu), side = jarak ke sandaran tangan/tepi samping terdekat.
+const SEAT_GEOM_DEFAULT = {
+  sofa: { back: 0.35, front: 0.35, baseFront: 0.395, side: 0.3 },
+  kursi: { back: 0.17, front: 0.22, baseFront: 0, side: 0.23 },
+  stool: { back: 0.21, front: 0.21, baseFront: 0, side: 0.21 },
+}
+function addSeat(label, type, x, y, z, ry, seatH, exitRy = ry, exitDist = 0.9, opts = {}) {
   SEATS.push({
     id: `haven-seat-${++seatSeq}`,
-    label, type, x, y, z, ry, seatH,
+    label, type, kind: opts.kind || type, x, y, z, ry, seatH,
+    geom: { ...SEAT_GEOM_DEFAULT[type], ...opts },
     exitX: x + Math.sin(exitRy) * exitDist,
     exitZ: z + Math.cos(exitRy) * exitDist,
   })
@@ -318,7 +350,7 @@ function sofaIn(parent,x,y,z,ry,len,mat,label='Sofa',exitDist=1.05){
   for(let i=0;i<seatCount;i++){
     const ox=seatCount===1?0:-((len-1.0)/2)+(len-1.0)*i/(seatCount-1);
     const [sx,sz]=rotatedOffset(x,z,ry,ox,0.08);
-    addSeat(label,'sofa',sx,y,sz,ry,0.65,ry,exitDist);
+    addSeat(label,'sofa',sx,y,sz,ry,0.65,ry,exitDist,{side:(len/2-0.28)-Math.abs(ox)});
   }
   ibox(len,0.42,0.95,mat,0,0.32,0,g);
   ibox(len,0.72,0.26,mat,0,0.72,-0.4,g);
@@ -587,7 +619,7 @@ function tableSet(x,y,z,ry,parent,label='Meja dan kursi'){
     [[-0.19,-0.18],[0.19,-0.18],[-0.19,0.18],[0.19,0.18]].forEach(l=>box(0.05,0.46,0.05,M.steel,l[0],0.23,l[1],ch));
     const [sx,sz]=rotatedOffset(x,z,ry||0,c[0],c[1]);
     const face=(ry||0)+c[2];
-    addSeat(label,'kursi',sx,y,sz,face,0.49,face+Math.PI,0.85);
+    addSeat(label,'kursi',sx,y,sz,face,0.49,face+Math.PI,0.85,{back:0.18});
   });
   return g;
 }
@@ -653,7 +685,7 @@ function sofa(x,z,ry,label='Sofa rooftop'){
   registerFurniture(label,x,z,2.74,1.0,L2Y,ry);
   [-0.62,0.62].forEach(ox=>{
     const [sx,sz]=rotatedOffset(x,z,ry,ox,0.08);
-    addSeat(label,'sofa',sx,L2Y,sz,ry,0.58,ry,1.05);
+    addSeat(label,'sofa',sx,L2Y,sz,ry,0.545,ry,1.05,{kind:'rooftop',back:0.36,front:0.42,baseFront:0.42,side:1.07-Math.abs(ox)});
   });
 }
 sofa(-9.35,1.9,Math.PI/2); sofa(-9.35,-1.5,Math.PI/2);
@@ -775,7 +807,8 @@ for(let i=0;i<6;i++) stool(-3.9+i*1.12,0.12,3.15,gIn1,Math.PI,0,'Stool bar lanta
   registerFurniture('Booth lantai 1',-9.35,z,1.75,1.72,0.12,0);
   [-0.42,0.42].forEach(oz=>{
     addSeat('Bangku booth lantai 1','sofa',-9.85,0.12,z+oz,Math.PI/2,0.62,
-      Math.atan2(2.4,-oz),Math.hypot(2.4,oz)); // berdiri lagi di lorong timur booth
+      Math.atan2(2.4,-oz),Math.hypot(2.4,oz),
+      {kind:'booth',back:0.17,front:0.29,baseFront:0.29,side:0.44}); // berdiri lagi di lorong timur booth
   });
   chairIn(gIn1,-8.15,0.12,z-0.42,-Math.PI/2,'Kursi booth lantai 1');
   chairIn(gIn1,-8.15,0.12,z+0.42,-Math.PI/2,'Kursi booth lantai 1');
@@ -1197,22 +1230,51 @@ export function addHavenBar(scene) {
       centerWorld: toWorld(mx, my, mz),
     }
   })
-  // Titik duduk dunia: posisi root karakter (animasi SitDown menaruh
-  // pinggul ~0,48 m di atas root), arah hadap, dan titik berdiri lagi.
+  // Titik duduk dunia: posisi root karakter saat pose SitDown selesai.
+  // Root digeser ke depan dari titik tengah dudukan per tipe (lihat
+  // HAVEN_SEAT_POSE) dan tingginya permukaan dudukan - rootDrop, jadi
+  // pantat tepat di permukaan, pinggul di atas dudukan, betis di depan
+  // badan furniture. Metadata ukur (seatTopY, hips*, clearance) dipakai
+  // test-seat-ux.mjs buat memverifikasi semua 134 titik.
+  const pose = HAVEN_SEAT_POSE
   scene.userData.havenSeats = seats.map((s) => {
-    const [x, floorY, z] = toWorld(s.x, s.y, s.z)
+    const [cx, floorY, cz] = toWorld(s.x, s.y, s.z)
     const [exitX, , exitZ] = toWorld(s.exitX, s.y, s.exitZ)
+    const yaw = Math.atan2(-Math.cos(s.ry), Math.sin(s.ry))
+    const fx = Math.sin(yaw)
+    const fz = Math.cos(yaw)
+    const fwd = pose.forwardByKind[s.kind] ?? 0.18
+    const seatTopY = floorY + s.seatH * SY
+    const x = cx + fx * fwd
+    const z = cz + fz * fwd
+    const y = seatTopY - pose.rootDrop
+    const hipsOffset = fwd - pose.hipsBehindRoot
     return {
       id: s.id,
       label: s.label,
       type: s.type,
+      kind: s.kind,
       x,
-      y: floorY + s.seatH * SY - 0.48,
+      y,
       z,
       floorY,
-      yaw: Math.atan2(-Math.cos(s.ry), Math.sin(s.ry)),
+      yaw,
       exitX,
       exitZ,
+      centerX: cx,
+      centerZ: cz,
+      seatTopY,
+      forwardShift: fwd,
+      hipsX: cx + fx * hipsOffset,
+      hipsY: y + pose.hipsAboveRoot,
+      hipsZ: cz + fz * hipsOffset,
+      hipsOffset,
+      buttY: y + pose.buttAboveRoot,
+      feetY: y + 0.01,
+      backClearance: hipsOffset - pose.torsoBack + s.geom.back * SX,
+      frontClearance: s.geom.front * SX - hipsOffset,
+      shinClearance: fwd - pose.shinRadius - s.geom.baseFront * SX,
+      sideClearance: s.geom.side * SX - pose.halfBodyWidth,
     }
   })
   scene.userData.havenFurniture = furniture

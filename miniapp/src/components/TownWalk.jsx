@@ -630,9 +630,12 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       if (!s.seated && target && p.grounded) {
         s.seated = target
         s.seatPhase = 'sitting'
-        s.seatTimer = 0.95
-        p.x = s.seated.x; p.y = s.seated.y; p.z = s.seated.z
-        p.yaw = s.seated.yaw; p.vy = 0; p.speed = 0; p.grounded = true
+        s.seatTimer = 0.96
+        // root digeser halus dari posisi berdiri ke titik duduk selama
+        // animasi SitDown (0,96 dtk), bukan teleport melompat
+        s.seatFrom = { x: p.x, y: p.y, z: p.z, yaw: p.yaw }
+        s.seatTo = { x: s.seated.x, y: s.seated.y, z: s.seated.z, yaw: s.seated.yaw }
+        p.vy = 0; p.speed = 0; p.grounded = true
         seatRef.seated = s.seated
         if (onSeatChange) onSeatChange(null) // popup Duduk tutup, tanpa popup Berdiri
       }
@@ -641,12 +644,28 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       inp.jump = false
       s.seatPhase = 'standing'
       s.seatTimer = 0.7
-      p.x = s.seated.exitX; p.y = s.seated.floorY; p.z = s.seated.exitZ
-      p.yaw = s.seated.yaw; p.vy = 0; p.speed = 0; p.grounded = true
+      s.seatFrom = { x: p.x, y: p.y, z: p.z, yaw: p.yaw }
+      s.seatTo = { x: s.seated.exitX, y: s.seated.floorY, z: s.seated.exitZ, yaw: s.seated.yaw }
+      p.vy = 0; p.speed = 0; p.grounded = true
     }
     if (s.seatPhase === 'sitting' || s.seatPhase === 'standing') {
+      const seatDur = s.seatPhase === 'sitting' ? 0.96 : 0.7
       s.seatTimer -= delta
+      if (s.seatFrom && s.seatTo) {
+        const t = Math.min(1, Math.max(0, 1 - s.seatTimer / seatDur))
+        const e = t * t * (3 - 2 * t)
+        p.x = s.seatFrom.x + (s.seatTo.x - s.seatFrom.x) * e
+        p.y = s.seatFrom.y + (s.seatTo.y - s.seatFrom.y) * e
+        p.z = s.seatFrom.z + (s.seatTo.z - s.seatFrom.z) * e
+        let dy = (s.seatTo.yaw - s.seatFrom.yaw) % (Math.PI * 2)
+        if (dy > Math.PI) dy -= Math.PI * 2
+        else if (dy < -Math.PI) dy += Math.PI * 2
+        p.yaw = s.seatFrom.yaw + dy * e
+      }
       if (s.seatTimer <= 0) {
+        if (s.seatTo) { p.x = s.seatTo.x; p.y = s.seatTo.y; p.z = s.seatTo.z; p.yaw = s.seatTo.yaw }
+        s.seatFrom = null
+        s.seatTo = null
         if (s.seatPhase === 'standing') {
           s.seated = null
           if (seatRef) seatRef.seated = null
