@@ -8,9 +8,7 @@ import { buildWalkWorld, ROAD_LIFT } from '../lib/walkWorld'
 import { solveOrbitCamera } from '../lib/cameraCollision'
 import { createPlayer, stepPlayer, PLAYER } from '../lib/walkController'
 import { buildInteriorWorld, HOUSE } from '../lib/houseInterior'
-import { makeVisitBuilding, nearestVisitBuilding, teleportSpotForBuilding } from '../lib/houseVisit'
-import BuildingSearch from './BuildingSearch'
-import { HAVEN_BUILDING_KEY, havenDirectoryEntry } from '../lib/buildings'
+import { makeVisitBuilding, nearestVisitBuilding } from '../lib/houseVisit'
 import HouseInterior, { InteriorWatcher } from './HouseInterior'
 import HouseInteriorPantai, { PantaiInteriorWatcher } from './HouseInteriorPantai'
 import { buildPantaiInteriorWorld, makeInteriorCam, PW, PD, BALKON_D } from '../lib/houseInteriorPantai'
@@ -35,7 +33,7 @@ import { addPantaiHouses, pantaiBackdropTransform } from '../lib/pantaiHouses'
 import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
-import { addHavenBar, collectHavenDoors, updateHavenDoors } from '../lib/havenBar'
+import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors } from '../lib/havenBar'
 import { collectCullables, updateCullables, revealQueued, primeCullables } from '../lib/lpmPerf'
 import { raiseTrees } from '../lib/treeRaise'
 import {
@@ -462,7 +460,7 @@ function prepareWalkScene(scene, waterDrop = 0, interiorPlan = null, landExpand 
 // Karakter + fisika + kamera. Semua di satu useFrame supaya urutannya pasti:
 // input -> fisika -> posisi model -> animasi -> kamera.
 // ---------------------------------------------------------------------------
-function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies, onReady, equippedPhone, phoneFoldT, camPreset }) {
+function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies, onReady, equippedPhone, phoneFoldT, camPreset, seatRef = null, onSeatChange = null }) {
   const { scene: charScene, animations } = useGLTF(character.modelUrl)
   const { camera } = useThree()
 
@@ -564,17 +562,22 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       tz: spawn.z,
       curDist: inp.dist,
       anim: null,
+      seated: null,
+      seatPhase: null,
+      seatTimer: 0,
       ready: false,
     }
   }, [world, spawn, inputRef, camPreset])
 
-  // Jump cuma dimainkan sekali (bukan loop); sisanya loop biasa.
+  // Jump/duduk/berdiri cuma dimainkan sekali (bukan loop); sisanya loop biasa.
   useEffect(() => {
-    const jump = actions?.Jump
-    if (jump) {
-      jump.setLoop(THREE.LoopOnce, 1)
-      jump.clampWhenFinished = true
-    }
+    ;['Jump', 'SitDown', 'StandUp'].forEach((name) => {
+      const action = actions?.[name]
+      if (action) {
+        action.setLoop(THREE.LoopOnce, 1)
+        action.clampWhenFinished = true
+      }
+    })
   }, [actions])
 
   useFrame((_, delta) => {
@@ -585,6 +588,8 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
 
     if (inp.reset) {
       inp.reset = false
+      if (seatRef) { seatRef.seated = null; seatRef.toggle = false }
+      if (onSeatChange) onSeatChange(null)
       stateRef.current = init()
       return
     }
@@ -603,13 +608,60 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     if (inp.rpFacing) inp.pitch = THREE.MathUtils.clamp(inp.pitch, RP_MIN_PITCH, RP_MAX_PITCH)
     else if (camPreset) inp.pitch = THREE.MathUtils.clamp(inp.pitch, camPreset.minPitch, camPreset.maxPitch)
 
+    // ---- duduk di sofa/kursi/stool THE HAVEN --------------------------------
+    // Tombol Duduk/Berdiri (HP) atau E/F (keyboard) menaruh toggle di
+    // seatRef; titik duduk terdekat diisi HavenSeatWatcher. Saat duduk
+    // fisika gerak dilewati; bergerak kuat, lompat, atau toggle lagi
+    // membuat karakter berdiri di titik keluar kursi itu.
+    if (seatRef?.toggle) {
+      seatRef.toggle = false
+      if (!s.seated && seatRef.near && p.grounded) {
+        s.seated = seatRef.near
+        s.seatPhase = 'sitting'
+        s.seatTimer = 0.95
+        p.x = s.seated.x; p.y = s.seated.y; p.z = s.seated.z
+        p.yaw = s.seated.yaw; p.vy = 0; p.speed = 0; p.grounded = true
+        seatRef.seated = s.seated
+        if (onSeatChange) onSeatChange({ seated: s.seated })
+      } else if (s.seated && s.seatPhase === 'seated') {
+        s.seatPhase = 'standing'
+        s.seatTimer = 0.7
+        p.x = s.seated.exitX; p.y = s.seated.floorY; p.z = s.seated.exitZ
+        p.yaw = s.seated.yaw; p.vy = 0; p.speed = 0; p.grounded = true
+      }
+    }
+    if (s.seated && s.seatPhase === 'seated' && (len > 0.35 || inp.jump)) {
+      inp.jump = false
+      s.seatPhase = 'standing'
+      s.seatTimer = 0.7
+      p.x = s.seated.exitX; p.y = s.seated.floorY; p.z = s.seated.exitZ
+      p.yaw = s.seated.yaw; p.vy = 0; p.speed = 0; p.grounded = true
+    }
+    if (s.seatPhase === 'sitting' || s.seatPhase === 'standing') {
+      s.seatTimer -= delta
+      if (s.seatTimer <= 0) {
+        if (s.seatPhase === 'standing') {
+          s.seated = null
+          if (seatRef) seatRef.seated = null
+          if (onSeatChange) onSeatChange(null)
+        }
+        s.seatPhase = s.seated ? 'seated' : null
+      }
+    }
+
     let jumpedNow = false
-    let remaining = Math.min(delta, 0.1)
-    while (remaining > 1e-4) {
-      const h = Math.min(remaining, 1 / 60)
-      stepPlayer(p, inp, h, world, inp.yaw)
-      jumpedNow = jumpedNow || p.justJumped
-      remaining -= h
+    if (!s.seated) {
+      let remaining = Math.min(delta, 0.1)
+      while (remaining > 1e-4) {
+        const h = Math.min(remaining, 1 / 60)
+        stepPlayer(p, inp, h, world, inp.yaw)
+        jumpedNow = jumpedNow || p.justJumped
+        remaining -= h
+      }
+    } else {
+      p.speed = 0
+      p.vy = 0
+      p.grounded = true
     }
 
     // Mode kamera HP RP: kalau karakter diam, badannya pelan-pelan nengok ke
@@ -637,7 +689,9 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
 
     // ---- animasi ----------------------------------------------------------------
     let next = 'Idle'
-    if (jumpedNow || (!p.grounded && p.airTime > 0.12)) next = 'Jump'
+    if (s.seatPhase === 'standing') next = actions?.StandUp ? 'StandUp' : 'Idle'
+    else if (s.seated) next = actions?.SitDown ? 'SitDown' : 'Idle'
+    else if (jumpedNow || (!p.grounded && p.airTime > 0.12)) next = 'Jump'
     else if (p.speed > 5.4) next = 'Run'
     else if (p.speed > 0.6) next = 'Walk'
 
@@ -696,7 +750,7 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     const ky = 1 - Math.exp(-7 * delta)
     s.tx += (p.x - s.tx) * kx
     s.tz += (p.z - s.tz) * kx
-    s.ty += (p.y + 1.35 - s.ty) * ky
+    s.ty += (p.y + (s.seated ? 1.05 : 1.35) - s.ty) * ky
 
     // Camera collision (lib/cameraCollision.js): kamera ditarik mendekat
     // sebelum menembus dinding/slab lantai/plafon, dan tidak lagi terangkat
@@ -1212,7 +1266,43 @@ function DistanceCuller({ root, selfRef, spawn }) {
   return null
 }
 
-function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, doorRt, onNearDoor, teleportRequest, onTeleportDone, onDirectory }) {
+
+// Pencari titik duduk THE HAVEN terdekat: dicek 5x/detik, jarak datar
+// maks 1,7 m dan selisih lantai maks 1,3 m. Hasilnya disimpan di seatRef
+// (dibaca WalkPlayer saat tombol Duduk ditekan) dan dilaporkan ke HUD
+// hanya saat berubah, jadi tidak ada setState per frame.
+function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi }) {
+  const seats = useMemo(() => collectHavenSeats(root), [root])
+  const state = useRef({ acc: 0, uiKey: '' })
+  useEffect(() => () => {
+    seatRef.near = null
+    if (!seatRef.seated && onSeatUi) onSeatUi(null)
+  }, [seatRef, onSeatUi])
+  useFrame((_, delta) => {
+    state.current.acc += delta
+    if (state.current.acc < 0.2) return
+    state.current.acc = 0
+    const me = selfRef.current
+    if (!me?.ready) return
+    let best = null
+    let bestDist = 1.7
+    for (const seat of seats) {
+      if (Math.abs(me.y - seat.floorY) > 1.3) continue
+      const dist = Math.hypot(me.x - seat.x, me.z - seat.z)
+      if (dist < bestDist) { best = seat; bestDist = dist }
+    }
+    seatRef.near = best
+    const ui = seatRef.seated ? { seated: seatRef.seated } : best ? { near: best } : null
+    const key = ui ? `${ui.seated ? 'seated' : 'near'}:${(ui.seated || ui.near).id}` : ''
+    if (key !== state.current.uiKey) {
+      state.current.uiKey = key
+      if (onSeatUi) onSeatUi(ui)
+    }
+  })
+  return null
+}
+
+function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, doorRt, onNearDoor, seatRef, onSeatUi }) {
   const { scene } = useGLTF(modelUrl)
   const cached = useMemo(() => getWalkCache(scene, modelUrl), [scene, modelUrl])
   const { built, world } = cached
@@ -1221,50 +1311,14 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
     () => (enterableNumbers ? built.data.visit.filter((b) => enterableNumbers.includes(b.number)) : built.data.visit),
     [built, enterableNumbers]
   )
-  // Daftar bangunan buat search bar teleport (peta LPM): rumah bernomor dari
-  // data visit + bar THE HAVEN. Dilaporkan ke TownWalk buat ditampilkan di HUD.
-  useEffect(() => {
-    if (!onDirectory) return
-    const entries = built.data.visit
-      .filter((b) => b.number > 0)
-      .map((b) => ({
-        buildingKey: b.key,
-        number: b.number,
-        name: `Rumah No. ${b.number}`,
-        emoji: '🏠',
-        population: 0,
-        isClaimed: false,
-        sub: 'Rumah LPM',
-        room: null,
-      }))
-      .sort((a, b) => a.number - b.number)
-    if (built.root.userData.havenSpawn) entries.unshift(havenDirectoryEntry())
-    onDirectory(entries)
-  }, [built, onDirectory])
-
-  // Teleport dari search bar: pemain dipindah ke depan bangunan yang dipilih
-  // (bar = titik spawn parkirnya; rumah = titik di sisi kotak rumah yang
-  // punya tanah). Spot disimpan di state lokal scene ini -- pas masuk rumah
-  // scene ini ke-unmount, jadi keluar rumah tetap balik ke returnSpot.
-  const [teleportSpot, setTeleportSpot] = useState(null)
-  useEffect(() => {
-    if (!teleportRequest) return
-    let spot = null
-    if (teleportRequest.buildingKey === HAVEN_BUILDING_KEY) {
-      spot = built.root.userData.havenSpawn || null
-    } else {
-      const b = built.data.visit.find((v) => v.key === teleportRequest.buildingKey)
-      if (b) spot = teleportSpotForBuilding(b, (x, z) => world.groundY(x, z, Infinity), built.data.visit)
-    }
-    if (spot) setTeleportSpot({ ...spot, nonce: teleportRequest.nonce })
-    if (onTeleportDone) onTeleportDone(teleportRequest.nonce)
-  }, [teleportRequest, built, world, onTeleportDone])
 
   // Peta LPM: mulai di depan bar THE HAVEN (TERLARANG) biar langsung bisa
   // dicoba; keluar rumah tetap balik ke titik keluar (spawnOverride).
+  // Search bar bangunan TIDAK ada di mode Jelajahi: dia hanya tampil di
+  // preview peta (App.jsx), sesuai instruksi user 22 Des 2026.
   const spawn = useMemo(
-    () => teleportSpot || spawnOverride || built.root.userData.havenSpawn || world.findSpawn(),
-    [world, spawnOverride, built, teleportSpot]
+    () => spawnOverride || built.root.userData.havenSpawn || world.findSpawn(),
+    [world, spawnOverride, built]
   )
   const span = mapSpan(world)
   const isLpm = !!built.root.userData.havenSpawn
@@ -1287,6 +1341,8 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         onReady={onReady}
         equippedPhone={equippedPhone}
         phoneFoldT={phoneFoldT}
+        seatRef={seatRef}
+        onSeatChange={onSeatUi}
       />
       <RemotePlayers peersRef={net.peersRef} peerIds={net.peerIds} selfRef={selfRef} bubblesRef={net.bubblesRef} world={world} />
       {enterable && <NearHouseWatcher buildings={visitBuildings} selfRef={selfRef} onNear={onNearHouse} />}
@@ -1294,6 +1350,7 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         <DoorSystem doors={built.data.doors} root={built.root} world={world} selfRef={selfRef} doorRt={doorRt} onNear={onNearDoor} />
       )}
       <HavenDoorAnimator root={built.root} selfRef={selfRef} />
+      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} />}
       {isLpm && <DistanceCuller root={built.root} selfRef={selfRef} spawn={spawn} />}
     </>
   )
@@ -1659,19 +1716,20 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
   const interiorOpen = !!interior && (interiorPlan === 'pantai' || interiorPlan === 'lpm')
   const [nearHouse, setNearHouse] = useState(null) // { key, number } | null
   const [returnSpot, setReturnSpot] = useState(null) // posisi di luar pas mau masuk -> tempat muncul lagi pas keluar
-  // Search bar teleport khusus peta LPM: daftar bangunan dilaporkan WalkScene,
-  // pilihan user dikirim balik sebagai teleportRequest.
-  const [lpmDirectory, setLpmDirectory] = useState([])
-  const [teleportRequest, setTeleportRequest] = useState(null)
-  const handleDirectory = useCallback((entries) => {
-    setLpmDirectory((prev) =>
-      prev.length === entries.length && prev.every((e, i) => e.buildingKey === entries[i].buildingKey)
-        ? prev
-        : entries
-    )
+  // Duduk di THE HAVEN: seatRef dibaca WalkPlayer/HavenSeatWatcher,
+  // seatUi cuma buat tombol Duduk/Berdiri di HUD.
+  const seatRef = useRef({ near: null, seated: null, toggle: false })
+  const [seatUi, setSeatUi] = useState(null)
+  const handleSeatUi = useCallback((ui) => {
+    setSeatUi((prev) => {
+      const prevKey = prev ? `${prev.seated ? 'seated' : 'near'}:${(prev.seated || prev.near).id}` : ''
+      const nextKey = ui ? `${ui.seated ? 'seated' : 'near'}:${(ui.seated || ui.near).id}` : ''
+      return prevKey === nextKey ? prev : ui
+    })
   }, [])
-  const handleTeleportDone = useCallback((nonce) => {
-    setTeleportRequest((cur) => (cur && cur.nonce === nonce ? null : cur))
+  const toggleSeat = useCallback(() => {
+    hapticSelect()
+    seatRef.current.toggle = true
   }, [])
   const [interiorInfo, setInteriorInfo] = useState({ room: null, emoji: null, atDoor: false, door: null })
   // status pintu kamar yang lagi dibuka (id pintu -> true); direset tiap masuk rumah
@@ -1963,16 +2021,18 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
       : interiorInfo.door
         ? toggleDoor
         : null
-    : nearDoor
-      ? nearDoor.locked
-        ? null
-        : toggleOuterDoor
-      : nearHouse
-        ? () => enterHouse(nearHouse)
-        : null
+    : seatUi
+      ? toggleSeat
+      : nearDoor
+        ? nearDoor.locked
+          ? null
+          : toggleOuterDoor
+        : nearHouse
+          ? () => enterHouse(nearHouse)
+          : null
   useEffect(() => {
     function onKey(e) {
-      if (e.code !== 'KeyE' || e.repeat) return
+      if ((e.code !== 'KeyE' && e.code !== 'KeyF') || e.repeat) return
       const t = e.target
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
       doorActionRef.current?.()
@@ -2128,9 +2188,8 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
               spawnOverride={returnSpot}
               doorRt={doorRt}
               onNearDoor={setNearDoor}
-              teleportRequest={mapKey === 'lpm' ? teleportRequest : null}
-              onTeleportDone={handleTeleportDone}
-              onDirectory={mapKey === 'lpm' ? handleDirectory : null}
+              seatRef={mapKey === 'lpm' ? seatRef.current : null}
+              onSeatUi={handleSeatUi}
             />
           )}
         </Suspense>
@@ -2146,8 +2205,22 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
       {/* transisi masuk/keluar rumah: layar hitam yang memudar */}
       <div key={interior ? `in-${interior.key}` : 'out'} className="walk-fade" />
 
+      {/* Tombol duduk THE HAVEN: muncul dekat sofa/kursi/stool, berubah
+          jadi Berdiri saat karakter lagi duduk. */}
+      {!interior && seatUi && ready && !rpCam && (
+        <div className="walk-enter-popup walk-seat-popup" role="dialog" aria-label={(seatUi.seated || seatUi.near).label}>
+          <div className="walk-enter-title">🪑 {(seatUi.seated || seatUi.near).label}</div>
+          <div className="walk-enter-sub">
+            {seatUi.seated ? 'Bergerak atau lompat juga bisa buat berdiri' : 'Tekan tombol ini atau E/F buat duduk'}
+          </div>
+          <button type="button" className="walk-enter-btn" onClick={toggleSeat}>
+            {seatUi.seated ? 'Berdiri' : 'Duduk'}
+          </button>
+        </div>
+      )}
+
       {/* Pop up masuk rumah: muncul pas karakter berdiri dekat dinding rumah */}
-      {!interior && nearHouse && !nearDoor && ready && (
+      {!interior && nearHouse && !nearDoor && !seatUi && ready && (
         <div className="walk-enter-popup" role="dialog" aria-label={`Rumah nomor ${nearHouse.number}`}>
           <div className="walk-enter-title">🏠 Rumah No. {nearHouse.number}</div>
           <div className="walk-enter-sub">{interiorPlan === 'lpm' ? '3 kamar tidur · 3 kamar mandi · dapur · ruang tamu' : '3 kamar tidur · 1 kamar mandi · dapur · ruang tamu'}</div>
@@ -2235,24 +2308,6 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
           </div>
         )}
       </div>
-
-      {/* Search bar teleport peta LPM -- posisi & gaya sama seperti search
-          bar di tampilan peta (di bawah tab peta): memanjang di tengah atas,
-          di bawah topbar. Pilih hasil = pemain teleport ke depan bangunan. */}
-      {mapKey === 'lpm' && !interior && !rpCam && (
-        <div className="walk-building-search">
-          <BuildingSearch
-            buildings={lpmDirectory}
-            mapName="LPM"
-            topLabel="Teleport ke bangunan"
-            showPopulation={false}
-            onSelectBuilding={(entry) => {
-              hapticSelect()
-              setTeleportRequest({ buildingKey: entry.buildingKey, nonce: Date.now() })
-            }}
-          />
-        </div>
-      )}
 
       <div className="walk-side">
         <button

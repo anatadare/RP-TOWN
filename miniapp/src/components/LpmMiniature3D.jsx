@@ -4,6 +4,7 @@ import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import AdBillboard from './Billboard3D'
 import DATA from '../lib/lpmMiniatureData'
+import { lpmPreviewTarget } from '../lib/lpmPreviewTargets'
 import { Ocean, SkyBody, getLook, useHour, usePortrait } from './IslandPreview3D'
 
 // ============================================================
@@ -229,11 +230,40 @@ function LpmBillboard({ portrait, imageUrl }) {
   return <AdBillboard footprint={footprint} offsetXFactor={0} offsetZFactor={0} imageUrl={imageUrl ?? null} />
 }
 
-function Scene({ portrait }) {
+// Penanda hasil search bar preview: cincin cyan berdenyut + pin di titik
+// bangunan yang dipilih (koordinat lokal miniatur, ikut putaran potret).
+function FocusMarker({ target }) {
+  const ref = useRef(null)
+  useFrame(({ clock }) => {
+    if (!ref.current) return
+    const k = 1 + Math.sin(clock.elapsedTime * 4) * 0.18
+    ref.current.scale.set(k, 1, k)
+  })
+  if (!target) return null
+  return (
+    <group position={[target.x, TOP_Y + 0.12, target.z]}>
+      <mesh ref={ref} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[1.05, 1.35, 40]} />
+        <meshBasicMaterial color="#7fe7ff" transparent opacity={0.95} side={THREE.DoubleSide} depthWrite={false} />
+      </mesh>
+      <mesh position={[0, 1.15, 0]}>
+        <coneGeometry args={[0.42, 1.15, 18]} />
+        <meshBasicMaterial color="#ff4dd8" />
+      </mesh>
+      <mesh position={[0, 1.95, 0]}>
+        <sphereGeometry args={[0.42, 18, 14]} />
+        <meshBasicMaterial color="#ff4dd8" />
+      </mesh>
+    </group>
+  )
+}
+
+function Scene({ portrait, focusTarget }) {
   return (
     // Mode potret: putar peta 90 derajat supaya sisi panjangnya vertikal (lebih pas di layar HP).
     <group rotation={[0, portrait ? -Math.PI / 2 : 0, 0]}>
       <Islands />
+      <FocusMarker target={focusTarget} />
       {DATA.bridges.map((b, i) => (
         <Bridge key={i} pts={b.pts} w={b.w} />
       ))}
@@ -267,22 +297,45 @@ const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) 
 const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
 
 // Atur kamera: peta muat di area kosong (antara header & bottom nav) + animasi zoom jauh <-> dekat.
-function CameraRig({ portrait, zoomed }) {
+function CameraRig({ portrait, zoomed, focusTarget, focusNonce }) {
   const { camera, size, controls } = useThree()
   const fit = useRef(100)
   const near = useRef(60)
   const anim = useRef(null)
   const zoomedRef = useRef(zoomed)
   const mounted = useRef(false)
+  const targetRef = useRef(TARGET.clone())
+  const focusDist = useRef(24)
+  const lastFocusNonce = useRef(null)
+  // Koordinat lokal miniatur -> dunia (ikut putaran mode potret di <Scene>).
+  const focusWorld = focusTarget
+    ? new THREE.Vector3(portrait ? -focusTarget.z : focusTarget.x, 0.3, portrait ? focusTarget.x : focusTarget.z)
+    : null
+  const focusWorldRef = useRef(null)
+  focusWorldRef.current = focusWorld
 
-  const place = (r, polar, az) => {
+  const place = (r, polar, az, target = targetRef.current) => {
+    targetRef.current.copy(target)
     camera.position.set(
-      TARGET.x + r * Math.sin(polar) * Math.sin(az),
-      TARGET.y + r * Math.cos(polar),
-      TARGET.z + r * Math.sin(polar) * Math.cos(az),
+      target.x + r * Math.sin(polar) * Math.sin(az),
+      target.y + r * Math.cos(polar),
+      target.z + r * Math.sin(polar) * Math.cos(az),
     )
-    camera.lookAt(TARGET)
-    if (controls) controls.update()
+    camera.lookAt(target)
+    if (controls) {
+      controls.target.copy(target)
+      controls.update()
+    }
+  }
+  const startAnim = (to, toTarget) => {
+    const off = camera.position.clone().sub(targetRef.current)
+    const from = {
+      r: off.length(),
+      polar: Math.acos(THREE.MathUtils.clamp(off.y / Math.max(off.length(), 0.001), -1, 1)),
+      az: Math.atan2(off.x, off.z),
+    }
+    anim.current = { from, to: { ...to, az: 0 }, fromTarget: targetRef.current.clone(), toTarget: toTarget.clone(), t0: performance.now() }
+    if (controls) controls.enabled = false
   }
   const poseFor = (z) => (z ? { r: near.current, polar: NEAR_POLAR } : { r: fit.current, polar: FAR_POLAR })
 
@@ -299,6 +352,7 @@ function CameraRig({ portrait, zoomed }) {
     fit.current = Math.max(distW, distV)
     const visibleW = portrait ? NEAR_WIDTH_PORTRAIT : NEAR_WIDTH_LANDSCAPE
     near.current = THREE.MathUtils.clamp(visibleW / (2 * Math.tan(hfov / 2)), NEAR_MIN_DIST, fit.current * 0.95)
+    focusDist.current = THREE.MathUtils.clamp(17 / (2 * Math.tan(hfov / 2)), 13, near.current)
 
     // geser tampilan supaya peta berada di tengah area kosong, bukan di tengah layar penuh
     camera.aspect = aspect
@@ -308,11 +362,12 @@ function CameraRig({ portrait, zoomed }) {
     anim.current = null
     if (controls) {
       controls.enabled = true
-      controls.minDistance = NEAR_MIN_DIST * 0.8
+      controls.minDistance = 8
       controls.maxDistance = fit.current * 1.35
     }
-    const { r, polar } = poseFor(zoomedRef.current)
-    place(r, polar, 0)
+    const focused = zoomedRef.current && focusWorldRef.current
+    const { r, polar } = focused ? { r: focusDist.current, polar: NEAR_POLAR } : poseFor(zoomedRef.current)
+    place(r, polar, 0, focused ? focusWorldRef.current : TARGET)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera, size, portrait, controls])
 
@@ -323,17 +378,21 @@ function CameraRig({ portrait, zoomed }) {
       mounted.current = true
       return
     }
-    const off = camera.position.clone().sub(TARGET)
-    const from = {
-      r: off.length(),
-      polar: Math.acos(THREE.MathUtils.clamp(off.y / off.length(), -1, 1)),
-      az: Math.atan2(off.x, off.z),
-    }
-    const to = poseFor(zoomed)
-    anim.current = { from, to: { ...to, az: 0 }, t0: performance.now() }
-    if (controls) controls.enabled = false
+    if (lastFocusNonce.current === focusNonce && focusNonce) return // animasi fokus yang jalan
+    const toTarget = zoomed && focusWorldRef.current ? focusWorldRef.current : TARGET
+    const to = zoomed && focusWorldRef.current ? { r: focusDist.current, polar: NEAR_POLAR } : poseFor(zoomed)
+    startAnim(to, toTarget)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoomed])
+
+  // Hasil search bar preview dipilih: kamera bergerak + zoom ke bangunan itu.
+  useEffect(() => {
+    if (!focusNonce || !focusWorldRef.current) return
+    lastFocusNonce.current = focusNonce
+    zoomedRef.current = true
+    startAnim({ r: focusDist.current, polar: NEAR_POLAR }, focusWorldRef.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNonce])
 
   useFrame(() => {
     const an = anim.current
@@ -344,6 +403,7 @@ function CameraRig({ portrait, zoomed }) {
       an.from.r + (an.to.r - an.from.r) * e,
       an.from.polar + (an.to.polar - an.from.polar) * e,
       lerpAngle(an.from.az, an.to.az, e),
+      an.fromTarget.clone().lerp(an.toTarget, e),
     )
     if (k >= 1) {
       anim.current = null
@@ -354,11 +414,19 @@ function CameraRig({ portrait, zoomed }) {
   return null
 }
 
-export default function LpmMiniature3D({ billboard = null }) {
+export default function LpmMiniature3D({ billboard = null, focusRequest = null }) {
   const portrait = usePortrait()
   const hour = useHour()
   const look = getLook(hour)
   const [zoomed, setZoomed] = useState(false)
+  const [focusTarget, setFocusTarget] = useState(null)
+  useEffect(() => {
+    if (!focusRequest?.buildingKey) return
+    const target = lpmPreviewTarget(focusRequest.buildingKey)
+    if (!target) return
+    setFocusTarget(target)
+    setZoomed(true)
+  }, [focusRequest])
   // Matahari/bulan menempel ke layar di pita atas (di bawah header), bergerak kiri -> kanan sesuai jam.
   const sky = { depthK: 0.45, sizeK: 0.021, xNdc: [-0.62, 0.62], yPx: 66, humpPx: 12, shiftPx: SHIFT_PX }
 
@@ -405,11 +473,11 @@ export default function LpmMiniature3D({ billboard = null }) {
           shadow-bias={-0.0006}
         />
         <Ocean color={look.ocean} />
-        <Scene portrait={portrait} />
+        <Scene portrait={portrait} focusTarget={focusTarget} />
         <LpmBillboard portrait={portrait} imageUrl={billboard?.imageUrl} />
         <SkyBody kind="sun" hour={hour} portrait={portrait} screen={sky} />
         <SkyBody kind="moon" hour={hour} portrait={portrait} screen={sky} />
-        <CameraRig portrait={portrait} zoomed={zoomed} />
+        <CameraRig portrait={portrait} zoomed={zoomed} focusTarget={focusTarget} focusNonce={focusRequest?.nonce || null} />
         <OrbitControls
           makeDefault
           target={[TARGET.x, TARGET.y, TARGET.z]}

@@ -254,7 +254,13 @@ export default function App() {
   const buildingDirectory = useMemo(
     () =>
       buildBuildingDirectory(
-        mapBuildingKeys[activeMapKey] || [],
+        // Preview LPM adalah miniatur ringan (lpm.glb belum dimuat), jadi
+        // daftarnya statis: Rumah No. 1..500 + THE HAVEN. Search bar hanya
+        // tampil di preview peta ini, tidak di mode Jelajahi.
+        mapBuildingKeys[activeMapKey] ||
+          (activeMapKey === 'lpm'
+            ? ['TPX_Buildings_Haven', ...Array.from({ length: 500 }, (_, i) => `TPX_Buildings_${i + 1}`)]
+            : []),
         roomsOnActiveMap,
         // Peta LPM: rumahnya bernomor, tampil sebagai "Rumah No. N" biar
         // gampang dicari pakai nomor; bar THE HAVEN ikut lewat key
@@ -561,10 +567,12 @@ export default function App() {
             ))}
           </div>
 
-          {!islandPreview && !lpmMiniature && !activeMap.preview2d && <BuildingSearch
+          {((!islandPreview && !activeMap.preview2d) || lpmMiniature) && <BuildingSearch
             key={activeMapKey}
             buildings={buildingDirectory}
             mapName={activeMap.name}
+            topLabel={lpmMiniature ? 'Fokus ke bangunan' : 'Populasi terbanyak'}
+            showPopulation={!lpmMiniature}
             onSelectBuilding={handleSelectBuildingFromSearch}
           />}
         </div>
@@ -582,7 +590,7 @@ export default function App() {
       )}
 
       {!loading && !error && screen === 'map' && lpmMiniature && (
-        <LpmMiniature3D key={activeMap.key} billboard={activeMap.billboard} />
+        <LpmMiniature3D key={activeMap.key} billboard={activeMap.billboard} focusRequest={focusRequest} />
       )}
 
       {!loading && !error && screen === 'map' && !islandPreview && !lpmMiniature && activeMap.preview2d && (

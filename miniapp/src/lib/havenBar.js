@@ -9,7 +9,11 @@
 // pintu geser yang membuka saat pemain mendekat (updateHavenDoors).
 //
 // Koordinat model bar: Y ke atas, depan bangunan +z, skala root
-// (1.25, 1.12, 1.25) seperti model aslinya. Wrapper TPX_Buildings_Haven
+// (1.25, 1.12, 1.25) seperti model aslinya. Update 22 Des 2026 malam:
+// tapak diperlebar dari 18x12,5 menjadi 20,8x14,9 satuan model
+// (26x18,625 m di dunia) dan tiap lantai ditinggikan 1,5 m dunia;
+// ukuran furnitur sengaja tidak diubah, ruang ekstra dipakai buat jalur
+// lewat, keliling meja biliar, WC, dan dapur. Wrapper TPX_Buildings_Haven
 // memutar model ke frame lokal GLB dengan depan menghadap -x (barat, ke
 // arah ujung jalan minor terdekat di barat F12): model (x, y, z) -> lokal
 // (PX - 1.25z, PY - 1.25x, BASE + 1.12y). Parkir & pintu utama jadi di sisi
@@ -31,6 +35,18 @@ import * as THREE from 'three'
 export const HAVEN_PLOT = { x: 652.34, y: 292.52, base: 3.2 }
 const SX = 1.25
 const SY = 1.12
+// Dimensi model (sebelum skala root) dan dunia (meter). Tinggi lantai 1
+// diukur ke dek lantai 2, tinggi lantai 2 ke sisi bawah slab atap.
+export const HAVEN_LAYOUT = {
+  model: { halfWidth: 10.4, halfDepth: 7.45, l1Height: 5.34, l2DeckY: 5.75, l2Height: 4.89, roofTopY: 10.98 },
+  world: {
+    width: 20.8 * SX,
+    depth: 14.9 * SX,
+    l1Height: 5.34 * SY,
+    l2Height: 4.89 * SY,
+    totalHeight: 10.98 * SY,
+  },
+}
 
 function buildHavenModel() {
 // ---------- procedural textures ----------
@@ -170,6 +186,30 @@ const gFront1=new THREE.Group(), gUpper=new THREE.Group(), gFront2=new THREE.Gro
       gRoof=new THREE.Group(), gCeil1=new THREE.Group(), gIn1=new THREE.Group(), gIn2=new THREE.Group();
 root.add(gFront1,gUpper,gFront2,gRoof,gCeil1,gIn1); gUpper.add(gIn2);
 let PARENT=root;
+// Registri titik duduk + kotak furnitur (koordinat model). Diisi helper
+// furnitur di bawah supaya tidak ada sofa/kursi bersandar/stool yang
+// terlewat; kotak furnitur dipakai tes untuk memastikan tidak ada yang
+// bertumpuk dan keliling biliar bebas.
+const SEATS = []
+const FURNITURE = []
+let seatSeq = 0
+function registerFurniture(label, x, z, w, d, yBase = 0, ry = 0) {
+  const c = Math.abs(Math.cos(ry || 0)), sn = Math.abs(Math.sin(ry || 0))
+  const hw = (w * c + d * sn) / 2, hd = (w * sn + d * c) / 2
+  FURNITURE.push({ label, x1: x - hw, x2: x + hw, z1: z - hd, z2: z + hd, yBase })
+}
+function addSeat(label, type, x, y, z, ry, seatH, exitRy = ry, exitDist = 0.9) {
+  SEATS.push({
+    id: `haven-seat-${++seatSeq}`,
+    label, type, x, y, z, ry, seatH,
+    exitX: x + Math.sin(exitRy) * exitDist,
+    exitZ: z + Math.cos(exitRy) * exitDist,
+  })
+}
+function rotatedOffset(x, z, ry, ox, oz) {
+  const c = Math.cos(ry || 0), sn = Math.sin(ry || 0)
+  return [x + ox * c + oz * sn, z - ox * sn + oz * c]
+}
 function box(w,h,d,mat,x,y,z,parent){
   const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
   m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true;
@@ -271,8 +311,15 @@ function pendant(parent,x,yTop,yShade,z,r){
   const b=new THREE.Mesh(new THREE.SphereGeometry(0.05,10,8),M.bulb);
   b.position.set(x,yShade-0.08,z); parent.add(b);
 }
-function sofaIn(parent,x,y,z,ry,len,mat){
+function sofaIn(parent,x,y,z,ry,len,mat,label='Sofa',exitDist=1.05){
   const g=new THREE.Group(); g.position.set(x,y,z); g.rotation.y=ry; parent.add(g);
+  registerFurniture(label,x,z,len,0.95,y,ry);
+  const seatCount=Math.max(2,Math.round((len-0.7)/0.8));
+  for(let i=0;i<seatCount;i++){
+    const ox=seatCount===1?0:-((len-1.0)/2)+(len-1.0)*i/(seatCount-1);
+    const [sx,sz]=rotatedOffset(x,z,ry,ox,0.08);
+    addSeat(label,'sofa',sx,y,sz,ry,0.65,ry,exitDist);
+  }
   ibox(len,0.42,0.95,mat,0,0.32,0,g);
   ibox(len,0.72,0.26,mat,0,0.72,-0.4,g);
   ibox(0.28,0.62,0.95,mat,-len/2+0.14,0.52,0,g);
@@ -281,8 +328,10 @@ function sofaIn(parent,x,y,z,ry,len,mat){
   for(let i=0;i<n;i++) ibox(len/n-0.07,0.14,0.8,mat,-len/2+len*(i+0.5)/n,0.58,0.03,g);
   return g;
 }
-function chairIn(parent,x,y,z,ry){
+function chairIn(parent,x,y,z,ry,label='Kursi'){
   const g=new THREE.Group(); g.position.set(x,y,z); g.rotation.y=ry; parent.add(g);
+  registerFurniture(label,x,z,0.5,0.5,y,ry);
+  addSeat(label,'kursi',x,y,z,ry,0.49,ry+Math.PI,0.85);
   ibox(0.46,0.06,0.44,M.leather,0,0.46,0,g);
   ibox(0.46,0.52,0.06,M.leather,0,0.76,-0.2,g);
   [[-0.19,-0.18],[0.19,-0.18],[-0.19,0.18],[0.19,0.18]].forEach(l=>ibox(0.05,0.46,0.05,M.steel,l[0],0.23,l[1],g));
@@ -290,10 +339,10 @@ function chairIn(parent,x,y,z,ry){
 function doorLeaf(parent,yBase,x,z,w,open,alongZ,id){
   // sliding version: leaf covers the gap, slides sideways over the wall
   if(alongZ){
-    solidLeaf(id,parent,x-0.08,yBase,z+w/2,Math.abs(w),2.05,0,-Math.abs(w)-0.08,[x,yBase+1.1,z+w/2],M.woodH,true);
+    solidLeaf(id,parent,x-0.08,yBase,z+w/2,Math.abs(w),2.3,0,-Math.abs(w)-0.08,[x,yBase+1.2,z+w/2],M.woodH,true);
   }else{
     const cx=x+w/2;
-    solidLeaf(id,parent,cx,yBase,z+0.08,Math.abs(w),2.05,(w>0?-1:1)*(Math.abs(w)+0.08),0,[cx,yBase+1.1,z],M.woodH,false);
+    solidLeaf(id,parent,cx,yBase,z+0.08,Math.abs(w),2.3,(w>0?-1:1)*(Math.abs(w)+0.08),0,[cx,yBase+1.2,z],M.woodH,false);
   }
 }
 function wcUnit(parent,x,y,z,ry){
@@ -327,58 +376,61 @@ function addIntLight(color,x,y,z,day,night,dist,parent){
   parent.add(l); INT_LIGHTS.push(l); return l;
 }
 
-// ---------- site: terrace, sidewalk, parking (trimmed to the map plot) ----------
+// ---------- dimensi baru: tapak 20,8 x 14,9, lantai +1,5 m dunia ----------
+const HW = HAVEN_LAYOUT.model.halfWidth      // x -10,4..10,4 (26 m)
+const HD = HAVEN_LAYOUT.model.halfDepth      // z -7,45..7,45 (18,625 m)
+const L1H = HAVEN_LAYOUT.model.l1Height      // 5,34 model = 5,98 m
+const L2Y = HAVEN_LAYOUT.model.l2DeckY       // dek lantai 2, 5,75 model
+const L2H = HAVEN_LAYOUT.model.l2Height      // 4,89 model = 5,48 m
+const L2F = L2Y + 0.045                      // permukaan lantai VIP
+
+// ---------- site: teras barat, trotoar depan, parkir ----------
 const groundMat = new THREE.MeshStandardMaterial({color:0x4a4442, roughness:1});
-const plot = box(31.5,0.1,20.5,groundMat,-1.6,-0.05,1.9); plot.castShadow=false;
-const terrace=box(8.4,0.14,13.6,M.deck,-13.2,0.07,0.4); terrace.castShadow=false;
-const walk=box(31.5,0.14,2.6,M.concrete,-1.6,0.07,7.55); walk.castShadow=false;
-const parking=box(13.5,0.12,5.2,M.asphalt,3.4,0.06,11.4); parking.castShadow=false;
-for(let i=0;i<5;i++){ const ln=box(0.14,0.02,4.6,M.white,-2.2+i*2.9,0.13,11.4); ln.castShadow=false; }
-const curb=box(13.5,0.16,0.3,M.concrete,3.4,0.08,14.1); curb.castShadow=false;
+const plot = box(38,0.1,29,groundMat,-2,-0.05,2.5); plot.castShadow=false;
+const terrace=box(8.6,0.14,15.8,M.deck,-14.9,0.07,0); terrace.castShadow=false;
+const walk=box(31,0.14,2.2,M.concrete,-1,0.07,8.65); walk.castShadow=false;
+const parking=box(17,0.12,6.2,M.asphalt,-1,0.06,13.1); parking.castShadow=false;
+for(let i=0;i<6;i++){ const ln=box(0.14,0.02,5.4,M.white,-8+i*2.8,0.13,13.1); ln.castShadow=false; }
+const curb=box(17,0.16,0.3,M.concrete,-1,0.08,16.35); curb.castShadow=false;
 
-// ---------- L1 shell: 18 x 12.5 grid, h 4.0, front z=+6.25 (hollow, real interior) ----------
-box(11.42,4,0.25,M.brick,-3.29,2,-6.12);                     // back wall, west of EXIT door
-box(1.62,4,0.25,M.brick,8.19,2,-6.12);                       // back wall, east of EXIT door
-box(0.96,1.85,0.25,M.brick,6.9,3.08,-6.12);                  // header over EXIT door
-box(0.25,4,11.55,M.brick,8.87,2,-0.475);                     // right wall, south of staff door
-box(0.25,1.85,0.95,M.brick,8.87,3.08,5.78);                  // header over staff door
-box(0.25,4,4.25,M.brick,-8.87,2,-4.12);                      // left wall, back segment
-box(0.25,4,0.45,M.brick,-8.87,2,6.02);                       // left wall, front pier
-box(0.25,1.14,7.8,M.woodH,-8.87,3.43,1.9);                   // left header over glass
-box(0.25,0.12,7.8,M.dark,-8.87,0.06,1.9);                    // left sill
-// front wall (hidden in Interior Lt.1 cutaway)
-box(3.55,4,0.25,M.brick,-7.22,2,6.12,gFront1);
-box(6.85,4,0.25,M.brick,5.57,2,6.12,gFront1);
-box(7.6,1.14,0.25,M.dark,-1.65,3.43,6.12,gFront1);
-box(7.6,0.12,0.25,M.dark,-1.65,0.06,6.12,gFront1);
-box(11.6,1.25,0.28,M.dark,-3.2,3.38,6.32,gFront1);           // fascia band
-box(0.7,4,0.7,M.dark,-5.9,2,6.1,gFront1);
-box(0.7,4,0.7,M.dark,2.6,2,6.1,gFront1);
-// storefront glass (real interior behind), entrance doors separate
-plane(5.31,2.75,M.glass,-0.5,1.48,6.18,0,gFront1);
-for(let i=0;i<=4;i++) box(0.09,2.75,0.09,M.darker,-3.16+i*1.33,1.48,6.2,gFront1);
-box(7.7,0.1,0.1,M.darker,-1.65,2.88,6.2,gFront1); box(7.7,0.1,0.1,M.darker,-1.65,0.1,6.2,gFront1);
-// left glass wall + vertical wood slats between panes
-plane(7.8,2.75,M.glass,-8.87,1.48,1.9,-Math.PI/2);
-for(let i=0;i<=5;i++){
-  box(0.09,2.75,0.09,M.darker,-8.9,1.48,-1.9+i*1.56);
-  box(0.12,2.75,0.2,M.woodV,-8.98,1.48,-1.9+i*1.56);
+// ---------- cangkang lantai 1 (dinding belakang & kanan polos penuh) ----------
+box(HW*2,L1H,0.25,M.brick,0,L1H/2,-HD+0.13);                 // belakang: tanpa pintu EXIT
+box(0.25,L1H,HD*2,M.brick,HW-0.13,L1H/2,0);                  // kanan: tanpa pintu staf bawah tangga
+box(0.25,L1H,5.25,M.brick,-HW+0.13,L1H/2,-4.825);            // kiri belakang
+box(0.25,L1H,0.75,M.brick,-HW+0.13,L1H/2,7.075);             // kiri depan
+box(0.25,0.79,8.9,M.woodH,-HW+0.13,4.945,2.25);              // header kaca kiri
+box(0.25,0.12,8.9,M.dark,-HW+0.13,0.06,2.25);                // sill kaca kiri
+// dinding depan (disembunyikan di cutaway Interior Lt.1)
+box(3.9,L1H,0.25,M.brick,-8.45,L1H/2,HD-0.13,gFront1);
+box(6.2,L1H,0.25,M.brick,7.3,L1H/2,HD-0.13,gFront1);
+box(10.7,0.79,0.25,M.dark,-1.15,4.945,HD-0.13,gFront1);
+box(8.1,0.12,0.25,M.dark,0.15,0.06,HD-0.13,gFront1);
+box(10.5,1.35,0.28,M.dark,-2.5,4.65,HD+0.13,gFront1);        // fascia
+box(0.7,L1H,0.7,M.dark,-6.7,L1H/2,HD-0.15,gFront1);
+box(0.7,L1H,0.7,M.dark,-3.7,L1H/2,HD-0.15,gFront1);
+// kaca storefront + kaca dinding kiri
+plane(8.1,4.3,M.glass,0.15,2.4,HD+0.05,0,gFront1);
+for(let i=0;i<=6;i++) box(0.09,4.3,0.09,M.darker,-3.9+i*1.35,2.4,HD+0.07,gFront1);
+box(10.8,0.1,0.1,M.darker,-1.15,4.58,HD+0.07,gFront1);
+box(8.2,0.1,0.1,M.darker,0.15,0.14,HD+0.07,gFront1);
+plane(8.9,4.3,M.glass,-HW,2.4,2.25,-Math.PI/2);
+for(let i=0;i<=6;i++){
+  box(0.09,4.3,0.09,M.darker,-HW-0.03,2.4,-2.2+i*1.48);
+  box(0.12,4.3,0.2,M.woodV,-HW-0.11,2.4,-2.2+i*1.48);
 }
-box(0.14,4,0.55,M.woodH,-9.02,2,5.95);
-box(0.14,4,0.55,M.woodH,-9.02,2,-2.2);
-// entrance: glass double doors + canopy, under main sign
+box(0.14,L1H,0.55,M.woodH,-HW-0.15,L1H/2,6.95);
+box(0.14,L1H,0.55,M.woodH,-HW-0.15,L1H/2,-2.45);
+// pintu utama kaca ganda geser + kanopi
 const doorGlass1=new THREE.MeshPhysicalMaterial({color:0xffd9b0,roughness:.08,transparent:true,opacity:.3});
-glassLeaf('utamaKiri',gFront1,-4.96,0.05,6.2,1.18,2.62,-1.2,[-4.35,1.3,6.2],doorGlass1);
-glassLeaf('utamaKanan',gFront1,-3.74,0.05,6.2,1.18,2.62,1.2,[-4.35,1.3,6.2],doorGlass1);
-box(2.5,0.1,0.14,M.darker,-4.35,2.86,6.2,gFront1);
-box(2.4,0.05,0.34,M.steel,-4.35,0.03,6.2,gFront1);
-const canopy=box(3.6,0.14,1.15,M.darker,-4.35,2.98,6.85,gFront1); canopy.rotation.x=0.1;
-[-6.35,-2.35].forEach(x=>{
-  box(0.16,0.34,0.14,M.darker,x,2.1,6.3,gFront1);
-  const s=new THREE.Mesh(new THREE.SphereGeometry(0.09,10,8),M.bulb); s.position.set(x,2.1,6.43); gFront1.add(s);
+glassLeaf('utamaKiri',gFront1,-5.85,0.05,HD+0.07,1.28,4.35,-1.32,[-5.2,2.2,HD],doorGlass1);
+glassLeaf('utamaKanan',gFront1,-4.55,0.05,HD+0.07,1.28,4.35,1.32,[-5.2,2.2,HD],doorGlass1);
+box(2.75,0.1,0.14,M.darker,-5.2,4.52,HD+0.07,gFront1);
+box(2.6,0.05,0.34,M.steel,-5.2,0.03,HD+0.07,gFront1);
+const canopy=box(3.8,0.14,1.25,M.darker,-5.2,4.72,HD+0.7,gFront1); canopy.rotation.x=0.1;
+[-7.35,-3.05].forEach(x=>{
+  box(0.16,0.34,0.14,M.darker,x,3.1,HD+0.17,gFront1);
+  const s=new THREE.Mesh(new THREE.SphereGeometry(0.09,10,8),M.bulb); s.position.set(x,3.1,HD+0.3); gFront1.add(s);
 });
-
-// neon signs L1
 function neonSign(tex,w,h,x,y,z,ry,parent){
   const m=plane(w,h,new THREE.MeshBasicMaterial({map:tex,transparent:true,side:THREE.DoubleSide,toneMapped:false}),x,y,z,ry,parent);
   m.castShadow=false; return m;
@@ -386,122 +438,115 @@ function neonSign(tex,w,h,x,y,z,ry,parent){
 neonSign(neonTex([
   {text:'THE HAVEN',size:118,y:118,color:'#ff4dd8'},
   {text:'BAR & LOUNGE',size:56,y:222,color:'#39e6ff'}
-],1024,300),4.6,1.35,-3.55,3.42,6.52,0,gFront1);
+],1024,300),5.2,1.52,-3.4,4.72,HD+0.32,0,gFront1);
 neonSign(neonTex([
   {text:'LIVE MUSIC - COCKTAILS',size:74,y:96,color:'#ff4dd8'}
-],1280,190),4.9,0.73,6.05,3.15,6.36,0,gFront1);
+],1280,190),5.4,0.8,6.9,4.35,HD+0.06,0,gFront1);
 
-// ---------- L1 roof terrace slab + parapet + purple neon trim ----------
+// ---------- slab dek lantai 2 + railing balkon ----------
 PARENT=gUpper;
-// slab segmented around the internal-stair opening (x 7.45..9.15, z -3.3..0.9)
-box(16.7,0.32,13,M.dark,-0.9,4.16,0);
-box(1.8,0.32,3.2,M.dark,8.35,4.16,-4.9);
-box(1.8,0.32,5.6,M.dark,8.35,4.16,3.7);
-box(16.55,0.1,12.8,M.deck,-0.875,4.36,0).castShadow=false;
-box(1.75,0.1,3.1,M.deck,8.275,4.36,-4.85).castShadow=false;
-box(1.75,0.1,5.5,M.deck,8.275,4.36,3.65).castShadow=false;
+// slab bersegmen di sekitar bukaan tangga dalam (x 8,85..10,4, z -3,67..0,8)
+box(19.25,0.41,HD*2,M.dark,-0.775,5.545,0);
+box(1.55,0.41,3.78,M.dark,9.625,5.545,-5.56);
+box(1.55,0.41,6.65,M.dark,9.625,5.545,4.125);
+box(19.1,0.05,14.6,M.deck,-0.85,L2Y-0.025,0).castShadow=false;
+box(1.45,0.05,3.68,M.deck,9.625,L2Y-0.025,-5.56).castShadow=false;
+box(1.45,0.05,6.55,M.deck,9.625,L2Y-0.025,4.125).castShadow=false;
 function neonStrip(w,d,x,y,z,parent){
   const s=box(w,0.07,d,M.neonPurple,x,y,z,parent); s.castShadow=false; return s;
 }
-neonStrip(18.56,0.07,0,4.05,6.52);
-neonStrip(0.07,13.06,-9.28,4.05,0);
-neonStrip(0.07,13.06,9.28,4.05,0);
-
-// balcony railing: glass + top rail + posts (front & left)
+neonStrip(HW*2+0.16,0.07,0,5.28,HD+0.07);
+neonStrip(0.07,HD*2+0.16,-HW-0.07,5.28,0);
+neonStrip(0.07,HD*2+0.16,HW+0.07,5.28,0);
 function railing(x1,z1,x2,z2){
   const len=Math.hypot(x2-x1,z2-z1), ang=Math.atan2(z2-z1,x2-x1);
-  const g=new THREE.Group(); g.position.set((x1+x2)/2,4.41,(z1+z2)/2); g.rotation.y=-ang; PARENT.add(g);
+  const g=new THREE.Group(); g.position.set((x1+x2)/2,L2Y,(z1+z2)/2); g.rotation.y=-ang; PARENT.add(g);
   const gl=box(len,0.95,0.04,M.railGlass,0,0.52,0,g); gl.castShadow=false;
   box(len,0.07,0.09,M.steel,0,1.03,0,g);
   const n=Math.max(2,Math.round(len/1.7));
   for(let i=0;i<=n;i++) box(0.06,1.05,0.06,M.steel,-len/2+len*i/n,0.52,0,g);
 }
-railing(-9.05,6.3,9.05,6.3);
-railing(-9.05,6.3,-9.05,-3.4);
-railing(9.05,5.46,9.05,3.2); // opening z 5.46..6.3: stair top landing enters the balcony here
-
-// hanging plants on parapet front
+railing(-10.2,7.25,10.2,7.25);
+railing(-10.2,7.25,-10.2,-4.6);
+railing(10.2,6.15,10.2,4.1); // bukaan z 6,15..7,25: landing tangga luar masuk balkon
 for(let i=0;i<8;i++){
-  const x=-8.2+i*2.05; // stops short of the stair entry corner
-  box(0.9,0.34,0.42,M.potGrey,x,4.5,6.18);
+  const x=-9+i*2.05;
+  box(0.9,0.34,0.42,M.potGrey,x,L2Y+0.17,7.0);
   const bush=new THREE.Mesh(new THREE.SphereGeometry(0.42,8,6),i%2?M.green:M.green2);
-  bush.scale.set(1.25,0.62,0.8); bush.position.set(x,4.78,6.18); bush.castShadow=true; PARENT.add(bush);
-  const vine=box(0.42,0.55+((i*37)%3)*0.14,0.12,M.green,x+0.15,4.12,6.56); vine.castShadow=false;
+  bush.scale.set(1.25,0.62,0.8); bush.position.set(x,L2Y+0.45,7.0); bush.castShadow=true; PARENT.add(bush);
+  const vine=box(0.42,0.55+((i*37)%3)*0.14,0.12,M.green,x+0.15,L2Y-0.35,7.52); vine.castShadow=false;
 }
 
-// ---------- L2 indoor VIP shell (right), footprint within 15x12 grid ----------
-const L2Y=4.41, L2H=3.55, L2F=L2Y+0.0425; // L2F = top of VIP floor finish; internal stair lands flush on it
-box(8.2,L2H,0.25,M.brick,4.9,L2Y+L2H/2,-5.87);               // back wall
-box(0.25,L2H,8.9,M.brick,8.87,L2Y+L2H/2,-1.55);              // right wall
-box(0.25,L2H,4.8,M.dark,0.92,L2Y+L2H/2,-3.6);                // left wall, back segment
-box(0.25,0.85,4.1,M.dark,0.92,L2Y+L2H-0.42,0.85);            // left header over glass
-box(0.25,0.5,4.1,M.dark,0.92,L2Y+0.25,0.85);                 // left sill
-plane(4.1,2.2,M.glass,0.92,L2Y+1.6,0.85,-Math.PI/2);         // glass to pergola rooftop
-for(let i=0;i<=3;i++) box(0.09,2.2,0.09,M.darker,0.9,L2Y+1.6,-1.2+i*1.37);
-// vertical wood slats on right wall exterior
-box(0.18,L2H,5.2,M.woodV,9.05,L2Y+L2H/2,-3.4);
-box(0.18,L2H,2.6,M.woodV,9.05,L2Y+L2H/2,1.6);
-// roof slab + neon trim + AC units (hidden in Interior Lt.2 cutaway)
-box(9.0,0.34,9.7,M.dark,4.9,L2Y+L2H+0.17,-1.55,gRoof);
-neonStrip(9.06,0.07,4.9,L2Y+L2H+0.02,3.33,gRoof);
-neonStrip(0.07,9.76,9.43,L2Y+L2H+0.02,-1.55,gRoof);
-neonStrip(0.07,9.76,0.37,L2Y+L2H+0.02,-1.55,gRoof);
+// ---------- cangkang VIP lantai 2 (x -1,2..10,4, z -7,1..4,1) ----------
+box(11.6,L2H,0.25,M.brick,4.6,L2Y+L2H/2,-6.97);
+box(0.25,L2H,11.2,M.brick,HW-0.13,L2Y+L2H/2,-1.5);
+box(0.25,L2H,3.7,M.dark,-1.2,L2Y+L2H/2,-5.25);
+box(0.25,L2H,1.3,M.dark,-1.2,L2Y+L2H/2,3.45);
+box(0.25,0.99,6.2,M.dark,-1.2,L2Y+L2H-0.495,-0.3);
+box(0.25,0.5,6.2,M.dark,-1.2,L2Y+0.25,-0.3);
+plane(6.2,3.4,M.glass,-1.2,L2Y+2.2,-0.3,-Math.PI/2);
+for(let i=0;i<=4;i++) box(0.09,3.4,0.09,M.darker,-1.22,L2Y+2.2,-3.4+i*1.55);
+box(0.18,L2H,5.6,M.woodV,HW+0.05,L2Y+L2H/2,-4.2);
+box(0.18,L2H,3.2,M.woodV,HW+0.05,L2Y+L2H/2,2.2);
+// atap VIP + trim neon + AC
+box(12.4,0.34,11.9,M.dark,4.6,L2Y+L2H+0.17,-1.5,gRoof);
+neonStrip(12.46,0.07,4.6,L2Y+L2H+0.02,4.48,gRoof);
+neonStrip(0.07,11.96,HW+0.22,L2Y+L2H+0.02,-1.5,gRoof);
+neonStrip(0.07,11.96,-1.62,L2Y+L2H+0.02,-1.5,gRoof);
 function acUnit(x,z,w){
   box(w,0.85,1.5,M.potGrey,x,L2Y+L2H+0.76,z,gRoof);
   const fan=new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,0.08,20),M.darker);
   fan.position.set(x-w/4,L2Y+L2H+1.22,z); gRoof.add(fan);
 }
-acUnit(1.8,-3.6,2.4); acUnit(6.4,-4.2,2.0);
+acUnit(0.8,-4.4,2.4); acUnit(6.8,-5.0,2.0);
 const duct=new THREE.Mesh(new THREE.CylinderGeometry(0.34,0.34,1.1,14),M.potGrey);
-duct.position.set(8.2,L2Y+L2H+0.85,-2.2); duct.castShadow=true; gRoof.add(duct);
-
-// VIP glass front + double door from the balcony (hidden in Interior Lt.2 cutaway)
+duct.position.set(9.2,L2Y+L2H+0.85,-2.8); duct.castShadow=true; gRoof.add(duct);
+// depan VIP: kaca + pintu ganda geser dari balkon
 PARENT=gFront2;
-box(1.7,L2H,0.18,M.woodV,8.15,L2Y+L2H/2,2.95);               // front-right wood pier
-box(6.5,0.85,0.25,M.dark,4.05,L2Y+L2H-0.42,2.82);            // header
-box(4.55,0.25,0.25,M.dark,3.07,L2Y+0.12,2.82);               // sill (door side open)
-plane(4.5,2.5,M.glass,3.1,L2Y+1.45,2.9);
-for(let i=0;i<=3;i++) box(0.09,2.5,0.09,M.darker,0.85+i*1.5,L2Y+1.45,2.93);
-box(6.5,0.1,0.1,M.darker,4.05,L2Y+2.72,2.93);
+box(1.95,L2H,0.18,M.woodV,9.425,L2Y+L2H/2,4.1);
+box(0.3,L2H,0.25,M.dark,-1.05,L2Y+L2H/2,4.1);
+box(7.65,0.99,0.25,M.dark,2.925,L2Y+L2H-0.495,4.1);
+box(6.8,0.25,0.25,M.dark,2.5,L2Y+0.12,4.1);
+plane(6.8,3.65,M.glass,2.5,L2Y+2.05,4.18);
+for(let i=0;i<=4;i++) box(0.09,3.65,0.09,M.darker,-0.9+i*1.7,L2Y+2.05,4.21);
+box(7.65,0.1,0.1,M.darker,2.925,L2Y+3.92,4.21);
 const doorGlass=new THREE.MeshPhysicalMaterial({color:0xffd9b0,roughness:.08,transparent:true,opacity:.3});
-glassLeaf('vipKiri',gFront2,5.83,L2Y,2.97,0.9,2.3,-0.95,[6.3,L2Y+1.2,2.95],doorGlass);
-glassLeaf('vipKanan',gFront2,6.77,L2Y,2.97,0.9,2.3,0.95,[6.3,L2Y+1.2,2.95],doorGlass);
-box(2.02,0.12,0.14,M.darker,6.3,L2Y+2.41,2.94);
-box(0.1,2.41,0.14,M.darker,5.35,L2Y+1.2,2.94);
-box(0.1,2.41,0.14,M.darker,7.25,L2Y+1.2,2.94);
-box(1.9,0.05,0.3,M.steel,6.3,L2Y+0.025,2.98);
-const doorLight=box(1.9,0.05,0.05,M.bulb,6.3,L2Y+2.53,2.98); doorLight.castShadow=false;
+glassLeaf('vipKiri',gFront2,7.18,L2Y,4.25,0.83,3.65,-0.88,[7.6,L2Y+1.8,4.1],doorGlass);
+glassLeaf('vipKanan',gFront2,8.02,L2Y,4.25,0.83,3.65,0.88,[7.6,L2Y+1.8,4.1],doorGlass);
+box(1.86,0.12,0.14,M.darker,7.6,L2Y+3.78,4.22);
+box(0.1,3.78,0.14,M.darker,6.7,L2Y+1.89,4.22);
+box(0.1,3.78,0.14,M.darker,8.5,L2Y+1.89,4.22);
+box(1.75,0.05,0.3,M.steel,7.6,L2Y+0.025,4.26);
+const doorLight=box(1.75,0.05,0.05,M.bulb,7.6,L2Y+3.95,4.26); doorLight.castShadow=false;
 neonSign(neonTex([
   {text:'VIP LOUNGE & ROOFTOP',size:76,y:98,color:'#ff4dd8'}
-],1280,195),4.7,0.72,5.4,L2Y+3.12,3.0,0,gFront2);
+],1280,195),5.6,0.85,4.6,L2Y+4.35,4.3,0,gFront2);
 PARENT=gUpper;
 
-// ---------- rooftop pergola + outdoor bar (left) ----------
-// back wall wood slats with bottle shelves
-box(7.6,3.1,0.24,M.woodV,-2.9,L2Y+1.55,-5.9);
-shelfUnit(gUpper,'upper',-2.9,L2Y+0.95,-5.62,6.4,2.1,3,0);
-box(6.6,1.06,0.85,M.woodH,-2.9,L2Y+0.53,-4.55);          // outdoor bar counter
-box(6.9,0.09,1.05,M.darker,-2.9,L2Y+1.1,-4.55);
-// pergola posts + beams
+// ---------- rooftop pergola + bar outdoor (barat) ----------
+box(8.8,4.2,0.24,M.woodV,-5.8,L2Y+2.1,-6.95);
+shelfUnit(gUpper,'upper',-5.8,L2Y+1.15,-6.62,7.2,2.7,4,0);
+registerFurniture('Rak botol rooftop',-5.8,-6.62,7.2,0.45,L2Y,0);
+box(7.4,1.06,0.9,M.woodH,-5.8,L2Y+0.53,-5.55);
+box(7.7,0.09,1.1,M.darker,-5.8,L2Y+1.1,-5.55);
+registerFurniture('Bar outdoor rooftop',-5.8,-5.55,7.4,0.9,L2Y,0);
 const pergola=new THREE.Group(); gUpper.add(pergola);
-[-8.6,-5.4,-2.2,0.9].forEach(x=>{
-  box(0.3,3.15,0.3,M.woodBeam,x,L2Y+1.57,4.9,pergola);
-  box(0.3,3.15,0.3,M.woodBeam,x,L2Y+1.57,-2.6,pergola);
-  const brace=box(0.16,1.15,0.16,M.woodBeam,x,L2Y+2.72,4.42,pergola); brace.rotation.x=0.72;
+[-9.9,-7,-4.1,-1.5].forEach(x=>{
+  box(0.3,4.35,0.3,M.woodBeam,x,L2Y+2.17,3.7,pergola);
+  box(0.3,4.35,0.3,M.woodBeam,x,L2Y+2.17,-3.2,pergola);
+  const brace=box(0.16,1.15,0.16,M.woodBeam,x,L2Y+3.85,3.22,pergola); brace.rotation.x=0.72;
 });
-box(10.4,0.34,0.34,M.woodBeam,-3.85,L2Y+3.28,4.9,pergola);
-box(10.4,0.34,0.34,M.woodBeam,-3.85,L2Y+3.28,-2.6,pergola);
-for(let i=0;i<9;i++) box(0.22,0.26,8.6,M.woodBeam,-8.7+i*1.22,L2Y+3.52,1.15,pergola);
-
-// string lights: catenary wires + bulbs
+box(9.6,0.34,0.34,M.woodBeam,-5.7,L2Y+4.5,3.7,pergola);
+box(9.6,0.34,0.34,M.woodBeam,-5.7,L2Y+4.5,-3.2,pergola);
+for(let i=0;i<8;i++) box(0.22,0.26,7.9,M.woodBeam,-10+i*1.28,L2Y+4.75,0.25,pergola);
+// lampu string
 const bulbGeo=new THREE.SphereGeometry(0.055,8,6);
 const bulbPts=[];
 function stringLight(x1,y1,z1,x2,y2,z2,sag,n,parent){
   const pts=[];
   for(let i=0;i<=24;i++){
     const t=i/24;
-    pts.push(new THREE.Vector3(
-      x1+(x2-x1)*t, y1+(y2-y1)*t - Math.sin(t*Math.PI)*sag, z1+(z2-z1)*t));
+    pts.push(new THREE.Vector3(x1+(x2-x1)*t, y1+(y2-y1)*t - Math.sin(t*Math.PI)*sag, z1+(z2-z1)*t));
   }
   const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),M.wire);
   (parent||root).add(line);
@@ -510,18 +555,16 @@ function stringLight(x1,y1,z1,x2,y2,z2,sag,n,parent){
     bulbPts.push([x1+(x2-x1)*t, y1+(y2-y1)*t-Math.sin(t*Math.PI)*sag-0.09, z1+(z2-z1)*t, parent===gUpper?1:0]);
   }
 }
-// pergola strings
 for(let i=0;i<4;i++){
-  const z=-2.2+i*2.2;
-  stringLight(-8.6,L2Y+3.1,z,0.9,L2Y+3.1,z,0.42,15,gUpper);
+  const z=-2.6+i*2.1;
+  stringLight(-9.9,L2Y+4.3,z,-1.5,L2Y+4.3,z,0.42,15,gUpper);
 }
-stringLight(-8.6,L2Y+3.1,4.9,-8.6,L2Y+3.1,-2.6,0.4,12,gUpper);
-// ground terrace strings on poles (left)
-[[-16.9,6.4],[-16.9,0.4],[-16.9,-5.2]].forEach(p=>box(0.12,3.6,0.12,M.darker,p[0],1.8,p[1]));
-stringLight(-16.9,3.55,6.4,-9.2,3.7,5.6,0.5,12);
-stringLight(-16.9,3.55,0.4,-9.2,3.7,1.2,0.5,12);
-stringLight(-16.9,3.55,-5.2,-9.2,3.7,-3.4,0.5,12);
-stringLight(-16.9,3.55,6.4,-16.6,3.55,-5.2,0.55,16);
+stringLight(-9.9,L2Y+4.3,3.7,-9.9,L2Y+4.3,-3.2,0.4,12,gUpper);
+[[-18.8,6.8],[-18.8,0.4],[-18.8,-5.8]].forEach(p=>box(0.12,4.6,0.12,M.darker,p[0],2.3,p[1]));
+stringLight(-18.8,4.55,6.8,-10.6,4.75,5.8,0.5,12);
+stringLight(-18.8,4.55,0.4,-10.6,4.75,1.2,0.5,12);
+stringLight(-18.8,4.55,-5.8,-10.6,4.75,-4.2,0.5,12);
+stringLight(-18.8,4.55,6.8,-18.5,4.55,-5.8,0.55,16);
 const dummy=new THREE.Object3D();
 [[0,root],[1,gUpper]].forEach(pair=>{
   const pts=bulbPts.filter(p=>p[3]===pair[0]);
@@ -530,10 +573,11 @@ const dummy=new THREE.Object3D();
   pair[1].add(im);
 });
 
-// ---------- furniture: tables, chairs, stools, sofas, planters ----------
+// ---------- furnitur luar & rooftop (semua kursi/stool/sofa bisa diduduki) ----------
 PARENT=root;
-function tableSet(x,y,z,ry,parent){
+function tableSet(x,y,z,ry,parent,label='Meja dan kursi'){
   const g=new THREE.Group(); g.position.set(x,y,z); g.rotation.y=ry||0; (parent||root).add(g);
+  registerFurniture(label,x,z,2.02,2.02,y,ry||0);
   box(1.05,0.07,1.05,M.tableTop,0,0.74,0,g);
   box(0.09,0.74,0.09,M.steel,0,0.37,0,g);
   [[-0.78,0,Math.PI/2],[0.78,0,-Math.PI/2],[0,-0.78,0],[0,0.78,Math.PI]].forEach(c=>{
@@ -541,16 +585,21 @@ function tableSet(x,y,z,ry,parent){
     box(0.46,0.06,0.44,M.chair,0,0.46,0,ch);
     box(0.46,0.55,0.06,M.chair,0,0.78,-0.21,ch);
     [[-0.19,-0.18],[0.19,-0.18],[-0.19,0.18],[0.19,0.18]].forEach(l=>box(0.05,0.46,0.05,M.steel,l[0],0.23,l[1],ch));
+    const [sx,sz]=rotatedOffset(x,z,ry||0,c[0],c[1]);
+    const face=(ry||0)+c[2];
+    addSeat(label,'kursi',sx,y,sz,face,0.49,face+Math.PI,0.85);
   });
   return g;
 }
-function stool(x,y,z,parent){
+function stool(x,y,z,parent,ry=0,exitRy=null,label='Stool bulat'){
   const g=new THREE.Group(); g.position.set(x,y,z); (parent||root).add(g);
+  registerFurniture(label,x,z,0.44,0.44,y,0);
   const seat=new THREE.Mesh(new THREE.CylinderGeometry(0.21,0.21,0.07,14),M.tableTop);
   seat.position.y=0.78; seat.castShadow=true; g.add(seat);
   box(0.06,0.78,0.06,M.steel,0,0.39,0,g);
   const base=new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.22,0.04,14),M.steel);
   base.position.y=0.02; g.add(base);
+  addSeat(label,'stool',x,y,z,ry,0.815,exitRy===null?ry:exitRy,0.85);
 }
 function planter(x,y,z,w,ry){
   const g=new THREE.Group(); g.position.set(x,y,z); g.rotation.y=ry||0; root.add(g);
@@ -572,49 +621,58 @@ function pottedPlant(x,y,z,s,parent){
     leaf.rotation.set(Math.sin(a)*0.5,0,Math.cos(a)*0.5); leaf.castShadow=true; (parent||root).add(leaf);
   }
 }
-// ground terrace tables (left) + front tables
-tableSet(-13.6,0.14,4.6,0.2); tableSet(-11.4,0.14,4.4,-0.15);
-tableSet(-13.8,0.14,1.6,0.1); tableSet(-11.5,0.14,1.4,0.35);
-tableSet(-13.5,0.14,-1.8,-0.2); tableSet(-11.6,0.14,-2.1,0.15);
-tableSet(0.6,0.14,8.6,0.1); tableSet(3.4,0.14,8.6,-0.1); tableSet(6.2,0.14,8.6,0.2);
-planter(-16.2,0.14,3.2,3.4,Math.PI/2); planter(-16.2,0.14,-2.6,3.4,Math.PI/2);
-planter(6.3,0.14,7.1,4.6,0);
-pottedPlant(-6.6,0.14,7.3,1.15); pottedPlant(-2.1,0.14,7.3,1.15);
-pottedPlant(-8.2,L2Y,5.6,1.0,gUpper); pottedPlant(0.2,L2Y,-3.6,1.0,gUpper);
-// rooftop: high tables + stools along balcony, sofas under pergola
-PARENT=gUpper;
-[-6.8,-4.2,-1.6,1.2,3.8].forEach(x=>{ // east end kept clear: stair entry to VIP door path
-  const t=new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,0.06,16),M.tableTop);
-  t.position.set(x,L2Y+1.06,5.35); t.castShadow=true; gUpper.add(t);
-  box(0.07,1.06,0.07,M.steel,x,L2Y+0.53,5.35);
-  stool(x-0.62,L2Y,5.35,gUpper); stool(x+0.62,L2Y,5.35,gUpper);
+// teras barat: 8 set meja, jarak antarset lega
+[5,1.7,-1.6,-4.9].forEach(z=>{
+  tableSet(-16.6,0.14,z,0.12,root,'Meja teras barat');
+  tableSet(-13.7,0.14,z-0.15,-0.1,root,'Meja teras barat');
 });
-for(let i=0;i<7;i++) stool(-5.6+i*0.92,L2Y,-3.55,gUpper);
-function sofa(x,z,ry){
+// meja depan (jalur pintu utama x -5,2 tetap bebas)
+tableSet(1.2,0.14,9.0,0.1,root,'Meja depan bar');
+tableSet(4.4,0.14,9.0,-0.1,root,'Meja depan bar');
+tableSet(7.6,0.14,9.0,0.2,root,'Meja depan bar');
+planter(-18.5,0.14,3.3,3.4,Math.PI/2); planter(-18.5,0.14,-3.2,3.4,Math.PI/2);
+planter(5.2,0.14,8.05,5.2,0);
+pottedPlant(-7.6,0.14,8.25,1.15); pottedPlant(-2.8,0.14,8.25,1.15);
+pottedPlant(-9.5,L2Y,6.55,1.0,gUpper); pottedPlant(-1.75,L2Y,-4.35,1.0,gUpper);
+// balkon: meja tinggi + stool (ujung timur bebas buat jalur tangga ke pintu VIP)
+PARENT=gUpper;
+[-7.2,-4.4,-1.6,1.2,4.0].forEach(x=>{
+  const t=new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,0.06,16),M.tableTop);
+  t.position.set(x,L2Y+1.06,6.15); t.castShadow=true; gUpper.add(t);
+  box(0.07,1.06,0.07,M.steel,x,L2Y+0.53,6.15);
+  registerFurniture('Meja tinggi balkon',x,6.15,0.9,0.9,L2Y,0);
+  stool(x-0.68,L2Y,6.15,gUpper,Math.PI/2,-Math.PI/2,'Stool balkon');
+  stool(x+0.68,L2Y,6.15,gUpper,-Math.PI/2,Math.PI/2,'Stool balkon');
+});
+for(let i=0;i<7;i++) stool(-8.8+i*1.0,L2Y,-4.55,gUpper,Math.PI,0,'Stool bar outdoor');
+function sofa(x,z,ry,label='Sofa rooftop'){
   const g=new THREE.Group(); g.position.set(x,L2Y,z); g.rotation.y=ry; gUpper.add(g);
   const sm=new THREE.MeshStandardMaterial({color:0x8b7d72,roughness:1});
   box(2.5,0.45,1.0,sm,0,0.32,0,g); box(2.5,0.75,0.28,sm,0,0.72,-0.42,g);
   box(0.3,0.65,1.0,sm,-1.22,0.55,0,g); box(0.3,0.65,1.0,sm,1.22,0.55,0,g);
+  registerFurniture(label,x,z,2.74,1.0,L2Y,ry);
+  [-0.62,0.62].forEach(ox=>{
+    const [sx,sz]=rotatedOffset(x,z,ry,ox,0.08);
+    addSeat(label,'sofa',sx,L2Y,sz,ry,0.58,ry,1.05);
+  });
 }
-sofa(-6.9,1.8,Math.PI/2); sofa(-6.9,-1.2,Math.PI/2);
-tableSet(-4.6,L2Y,0.4,0.3,gUpper);
+sofa(-9.35,1.9,Math.PI/2); sofa(-9.35,-1.5,Math.PI/2);
+tableSet(-6.3,L2Y,0.2,0.25,gUpper,'Meja pergola rooftop');
 PARENT=root;
 
-// ---------- external steel stair, right side (switchback, two parallel lanes) ----------
-// Lower lane (outer) rises from the front sidewalk pad to a mid landing;
-// upper lane (inner) rises back to a top landing flush with the L2 balcony
-// deck, entering through the opening in the right balcony railing, then
-// across the balcony to the VIP glass door. 27 risers x 0.158 m, tread
-// 0.27 m, lane width 1.12 m, mid landing 1.2 m deep.
+// ---------- tangga luar switchback sisi timur (36 riser) ----------
+// Jalur bawah (luar) naik dari pad depan ke bordes tengah, jalur atas
+// (dalam) naik balik ke landing setinggi dek balkon, masuk lewat bukaan
+// railing timur lalu jalan ke pintu VIP. Dinding di bawah landing sekarang
+// polos: pintu staf dihapus sesuai instruksi user.
 const stair=new THREE.Group(); root.add(stair);
-const PAD_Y=0.14, DECK_Y=L2Y;                 // sidewalk pad top / balcony deck top
-const RISER=(DECK_Y-PAD_Y)/27, TREAD=0.27, LANE_W=1.12;
-const IN_X=9.95, OUT_X=11.13;                // lane centres (inner / outer)
-const LAND_Z0=0.75, LAND_Z1=1.95;            // mid landing z range
-const MID_Y=PAD_Y+13*RISER;                  // mid landing level (13 risers up)
-const TOP_Z=LAND_Z1+13*TREAD;                // 5.46: upper flight meets top landing
-// concrete pad under the stair, flush with and joining the front sidewalk
-const stairPad=box(3.1,0.14,6.6,M.concrete,10.55,0.07,3.6,stair); stairPad.castShadow=false;
+const PAD_Y=0.14, DECK_Y=L2Y;
+const RISER=(DECK_Y-PAD_Y)/36, TREAD=0.27, LANE_W=1.12;
+const IN_X=11.35, OUT_X=12.53;
+const LAND_Z0=1.2, LAND_Z1=2.4;
+const MID_Y=PAD_Y+18*RISER;
+const TOP_Z=LAND_Z1+17*TREAD; // 6,99
+const stairPad=box(3.2,0.14,7.4,M.concrete,11.85,0.07,4.1,stair); stairPad.castShadow=false;
 function slopedBeam(x,zA,yA,zB,yB,w,h,mat){
   const len=Math.hypot(zB-zA,yB-yA);
   const m=box(w,h,len,mat||M.steel,x,(yA+yB)/2,(zA+zB)/2,stair);
@@ -631,14 +689,14 @@ function flight(cx,zStart,dir,yStart,risers){
   const zB=zStart+dir*TREAD*(risers-1), yB=yStart+RISER*(risers-1);
   [-1,1].forEach(s=>{
     const ex=cx+s*(LANE_W/2-0.03);
-    slopedBeam(ex,zStart-dir*0.05,yStart-0.12,zB+dir*0.1,yB-0.12,0.05,0.3,M.darker); // stringer
-    slopedBeam(ex,zStart-dir*0.18,yStart+0.95,zB+dir*0.28,yB+0.95,0.055,0.055);      // handrail
-    slopedBeam(ex,zStart-dir*0.05,yStart+0.52,zB+dir*0.15,yB+0.52,0.04,0.04);        // mid rail
+    slopedBeam(ex,zStart-dir*0.05,yStart-0.12,zB+dir*0.1,yB-0.12,0.05,0.3,M.darker);
+    slopedBeam(ex,zStart-dir*0.18,yStart+0.95,zB+dir*0.28,yB+0.95,0.055,0.055);
+    slopedBeam(ex,zStart-dir*0.05,yStart+0.52,zB+dir*0.15,yB+0.52,0.04,0.04);
     for(let i=0;i<risers-1;i+=2){
       const z=zStart+dir*TREAD*(i+0.5), y=yStart+RISER*(i+1);
-      box(0.035,0.95,0.035,M.steel,ex,y+0.475,z,stair);                               // balusters
+      box(0.035,0.95,0.035,M.steel,ex,y+0.475,z,stair);
     }
-    box(0.06,1.0,0.06,M.steel,ex,yStart+0.5,zStart-dir*0.12,stair);                   // newel posts
+    box(0.06,1.0,0.06,M.steel,ex,yStart+0.5,zStart-dir*0.12,stair);
     box(0.06,1.0,0.06,M.steel,ex,yB+0.5,zB+dir*0.22,stair);
   });
 }
@@ -650,228 +708,244 @@ function guardRail(x1,z1,x2,z2,baseY){
   const n=Math.max(2,Math.round(len/0.42));
   for(let i=0;i<=n;i++) box(0.04,1.02,0.04,M.steel,-len/2+len*i/n,0.51,0,g);
 }
-flight(OUT_X,LAND_Z1+12*TREAD,-1,PAD_Y,13);   // lower flight: sidewalk up to mid landing
-flight(IN_X,LAND_Z1,1,MID_Y,14);              // upper flight: mid landing up to balcony
-// mid landing (bordes) spanning both lanes
+flight(OUT_X,TOP_Z,-1,PAD_Y,18);
+flight(IN_X,LAND_Z1,1,MID_Y,18);
 box(2.36,0.1,LAND_Z1-LAND_Z0,M.steel,(IN_X+OUT_X)/2,MID_Y-0.05,(LAND_Z0+LAND_Z1)/2,stair);
 box(2.36,0.22,0.06,M.darker,(IN_X+OUT_X)/2,MID_Y-0.16,LAND_Z0+0.03,stair);
 box(0.06,0.22,LAND_Z1-LAND_Z0,M.darker,OUT_X+LANE_W/2-0.03,MID_Y-0.16,(LAND_Z0+LAND_Z1)/2,stair);
-guardRail(IN_X-LANE_W/2+0.03,LAND_Z0+0.03,OUT_X+LANE_W/2-0.03,LAND_Z0+0.03,MID_Y); // north guard
-guardRail(IN_X-LANE_W/2+0.03,LAND_Z0+0.03,IN_X-LANE_W/2+0.03,LAND_Z1-0.05,MID_Y);  // west guard
-guardRail(OUT_X+LANE_W/2-0.03,LAND_Z0+0.03,OUT_X+LANE_W/2-0.03,LAND_Z1-0.05,MID_Y);// east guard
-// top landing flush with the balcony deck, bridging the gap to the deck edge;
-// west side open through the balcony railing opening onto the deck
-box(1.58,0.12,0.96,M.steel,9.8,DECK_Y-0.09,TOP_Z+0.48,stair);
-box(1.58,0.03,0.96,M.deck,9.8,DECK_Y-0.015,TOP_Z+0.48,stair).castShadow=false;
-guardRail(9.05,TOP_Z+0.9,10.56,TOP_Z+0.9,DECK_Y);        // south guard, in line with front railing
-guardRail(10.56,TOP_Z+0.22,10.56,TOP_Z+0.9,DECK_Y);      // east guard
-// support posts: mid landing corners, flight stringers, top landing corner
-[[9.55,LAND_Z0+0.18,MID_Y-0.1],[11.53,LAND_Z0+0.18,MID_Y-0.1],
- [11.62,3.55,0.95],[9.48,3.7,2.95],[10.42,TOP_Z+0.8,DECK_Y-0.12]].forEach(p=>{
+guardRail(IN_X-LANE_W/2+0.03,LAND_Z0+0.03,OUT_X+LANE_W/2-0.03,LAND_Z0+0.03,MID_Y);
+guardRail(IN_X-LANE_W/2+0.03,LAND_Z0+0.03,IN_X-LANE_W/2+0.03,LAND_Z1-0.05,MID_Y);
+guardRail(OUT_X+LANE_W/2-0.03,LAND_Z0+0.03,OUT_X+LANE_W/2-0.03,LAND_Z1-0.05,MID_Y);
+// landing atas rata dek balkon; sisi barat terbuka lewat bukaan railing
+box(1.9,0.12,0.95,M.steel,11.15,DECK_Y-0.09,TOP_Z+0.21,stair);
+box(1.9,0.03,0.95,M.deck,11.15,DECK_Y-0.015,TOP_Z+0.21,stair).castShadow=false;
+guardRail(10.2,TOP_Z+0.62,12.06,TOP_Z+0.62,DECK_Y);
+guardRail(12.06,TOP_Z+0.05,12.06,TOP_Z+0.62,DECK_Y);
+[[10.95,LAND_Z0+0.18,MID_Y-0.1],[12.95,LAND_Z0+0.18,MID_Y-0.1],
+ [13.02,4.8,1.25],[10.88,4.9,4.2],[11.85,TOP_Z+0.5,DECK_Y-0.12]].forEach(p=>{
   box(0.1,p[2]-PAD_Y,0.1,M.steel,p[0],(p[2]+PAD_Y)/2,p[1],stair);
 });
-// side door under the top landing (staff) + handle + small wall light
-solidLeaf('staf',root,9.06,0,5.78,0.95,2.15,0,-1.0,[9.06,1.1,5.78],M.darker,true);
-const dl=new THREE.Mesh(new THREE.SphereGeometry(0.08,10,8),M.bulb); dl.position.set(9.2,2.5,5.78); root.add(dl);
+// lampu dinding di bekas posisi pintu staf (dindingnya tetap polos)
+const dl=new THREE.Mesh(new THREE.SphereGeometry(0.08,10,8),M.bulb); dl.position.set(HW+0.18,3.2,6.6); root.add(dl);
 
-// ---------- INTERIOR Lantai 1: Main Bar & Entertainment ----------
-PARENT = gIn1;
-// floor finishes
-ibox(17.9,0.12,12.4,M.floorIn,0,0.06,0).receiveShadow=true;
-ibox(9.2,0.035,6.0,M.deck,-0.7,0.135,0.35);                 // wood rug under bar island
-ibox(4.4,0.03,3.6,M.deck,5.9,0.13,3.6);                     // wood patch, high tables
-// interior columns
-box(0.34,3.85,0.34,M.dark,-5.3,2.05,2.9); box(0.34,3.85,0.34,M.dark,3.6,2.05,2.9);
+// ---------- INTERIOR lantai 1: bar utama & hiburan ----------
+PARENT=gIn1;
+ibox(20.5,0.12,14.6,M.floorIn,0,0.06,0).receiveShadow=true;
+ibox(10.4,0.035,6.4,M.deck,-1.1,0.135,0.5);
+ibox(5.2,0.03,4.4,M.deck,6.0,0.13,3.8);
+box(0.34,5.1,0.34,M.dark,-6.4,2.67,3.6); box(0.34,5.1,0.34,M.dark,3.9,2.67,3.6);
+registerFurniture('Kolom lantai 1',-6.4,3.6,0.34,0.34,0.12,0);
+registerFurniture('Kolom lantai 1',3.9,3.6,0.34,0.34,0.12,0);
 
-// --- central bar island ---
+// pulau bar tengah (ukuran furnitur sama, ruang kelilingnya yang dilebarkan)
 const barG=new THREE.Group(); gIn1.add(barG);
 function counter(w,d,x,z,h){
   ibox(w,h||0.92,d,M.counterWood,x,0.12+(h||0.92)/2,z,barG);
   ibox(w+0.24,0.08,d+0.24,M.stoneTop,x,0.12+(h||0.92)+0.04,z,barG);
   const strip=ibox(w*0.92,0.045,0.03,M.bulb,x,0.32,z+d/2+0.02,barG); strip.castShadow=false;
 }
-counter(5.6,0.62,-0.7,1.75);                                // front counter
-counter(0.62,2.5,-3.5,0.32); counter(0.62,2.5,2.1,0.32);    // side counters
-counter(5.6,0.55,-0.7,-1.3,0.85);                           // back prep counter
-const footRail=cyl(0.03,0.03,5.2,M.brass,-0.7,0.3,2.22,barG); footRail.rotation.z=Math.PI/2;
-// back-bar bottle tower + neon
-shelfUnit(gIn1,'in1',-0.7,0.12,-1.98,4.9,2.95,4,0);
-neonSign(neonTex([{text:'THE HAVEN',size:104,y:104,color:'#ff4dd8'}],1024,210),2.7,0.55,-0.7,3.32,-1.8,0,gIn1);
-// canopy frame over island + pendants
-[[-3.75,2.05],[2.35,2.05],[-3.75,-1.75],[2.35,-1.75]].forEach(p=>box(0.16,3.2,0.16,M.woodBeam,p[0],1.72,p[1],barG));
-ibox(6.5,0.18,0.22,M.woodBeam,-0.7,3.36,2.05,barG); ibox(6.5,0.18,0.22,M.woodBeam,-0.7,3.36,-1.75,barG);
-for(let i=0;i<4;i++) ibox(0.16,0.12,4.1,M.woodBeam,-3.6+i*1.95,3.48,0.15,barG);
-for(let i=0;i<5;i++) pendant(gIn1,-3.0+i*1.15,3.36,2.2,1.75,0.17);
-for(let i=0;i<3;i++) pendant(gIn1,-2.4+i*1.7,3.36,2.35,-1.3,0.14);
-// taps, POS, glasses on counters
-[-1.9,-0.7,0.5].forEach(x=>{ cyl(0.035,0.045,0.34,M.brass,x,1.2,-1.3,barG); const sp=cyl(0.02,0.02,0.22,M.brass,x,1.34,-1.18,barG); sp.rotation.x=Math.PI/2.4; });
-const pos=ibox(0.42,0.3,0.04,M.screen,1.55,1.32,-1.25,barG); pos.rotation.x=-0.28;
-for(let i=0;i<8;i++) cyl(0.035,0.03,0.11,M.cream,-3.1+i*0.62+(i%3)*0.1,1.18,1.62+(i%2)*0.22,barG,8);
-// stools around island
-for(let i=0;i<6;i++) stool(-3.05+i*0.95,0.12,2.62,gIn1);
-[-0.55,0.35,1.25].forEach(z=>{ stool(-4.32,0.12,z,gIn1); stool(2.92,0.12,z,gIn1); });
-
-// --- booths along left glass wall ---
-[-2.7,-0.7,1.3,3.3].forEach(z=>{
-  ibox(0.58,0.5,1.72,M.burgundy,-8.42,0.37,z);
-  ibox(0.2,0.95,1.72,M.burgundy,-8.68,0.82,z);
-  ibox(0.98,0.06,1.5,M.tableTop,-7.52,0.78,z);
-  ibox(0.09,0.66,0.09,M.steel,-7.52,0.45,z);
-  chairIn(gIn1,-6.78,0.12,z-0.42,-Math.PI/2); chairIn(gIn1,-6.78,0.12,z+0.42,-Math.PI/2);
-  pendant(gIn1,-7.52,3.85,2.35,z,0.2);
+counter(6.6,0.65,-1.1,2.05);
+counter(0.65,3.1,-4.35,0.45); counter(0.65,3.1,2.15,0.45);
+counter(6.6,0.6,-1.1,-1.25,0.85);
+registerFurniture('Pulau bar lantai 1',-1.1,0.4,7.2,4.0,0.12,0);
+const footRail=cyl(0.03,0.03,6.2,M.brass,-1.1,0.3,2.55,barG); footRail.rotation.z=Math.PI/2;
+shelfUnit(gIn1,'in1',-1.1,0.12,-2.05,5.4,3.7,5,0);
+registerFurniture('Menara botol lantai 1',-1.1,-2.05,5.4,0.45,0.12,0);
+neonSign(neonTex([{text:'THE HAVEN',size:104,y:104,color:'#ff4dd8'}],1024,210),3.1,0.64,-1.1,4.55,-1.82,0,gIn1);
+[[-4.85,2.45],[2.65,2.45],[-4.85,-1.85],[2.65,-1.85]].forEach(p=>box(0.16,4.5,0.16,M.woodBeam,p[0],2.37,p[1],barG));
+ibox(7.8,0.18,0.22,M.woodBeam,-1.1,4.62,2.45,barG); ibox(7.8,0.18,0.22,M.woodBeam,-1.1,4.62,-1.85,barG);
+for(let i=0;i<5;i++) ibox(0.16,0.12,4.7,M.woodBeam,-4.7+i*1.8,4.76,0.3,barG);
+for(let i=0;i<6;i++) pendant(gIn1,-3.9+i*1.12,4.62,3.05,2.05,0.17);
+for(let i=0;i<4;i++) pendant(gIn1,-3.4+i*1.55,4.62,3.2,-1.25,0.14);
+[-2.5,-1.1,0.3].forEach(x=>{ cyl(0.035,0.045,0.34,M.brass,x,1.2,-1.25,barG); const sp=cyl(0.02,0.02,0.22,M.brass,x,1.34,-1.13,barG); sp.rotation.x=Math.PI/2.4; });
+const pos=ibox(0.42,0.3,0.04,M.screen,1.7,1.32,-1.2,barG); pos.rotation.x=-0.28;
+for(let i=0;i<9;i++) cyl(0.035,0.03,0.11,M.cream,-3.9+i*0.68+(i%3)*0.1,1.18,1.92+(i%2)*0.22,barG,8);
+for(let i=0;i<6;i++) stool(-3.9+i*1.12,0.12,3.15,gIn1,Math.PI,0,'Stool bar lantai 1');
+[-0.7,0.45,1.6].forEach(z=>{
+  stool(-5.35,0.12,z,gIn1,Math.PI/2,-Math.PI/2,'Stool bar lantai 1');
+  stool(3.15,0.12,z,gIn1,-Math.PI/2,Math.PI/2,'Stool bar lantai 1');
 });
-// L-sofa front-left corner
-sofaIn(gIn1,-7.35,0.12,5.15,Math.PI/2,2.5,M.burgundy);
-sofaIn(gIn1,-6.15,0.12,4.35,0,2.3,M.burgundy);
-ibox(1.1,0.07,0.6,M.tableTop,-6.5,0.48,5.15); ibox(0.08,0.36,0.08,M.steel,-6.5,0.3,5.15);
-// round tables mid-right + high tables front-right
-tableSet(5.1,0.12,0.9,0.3,gIn1); tableSet(5.1,0.12,2.75,-0.2,gIn1);
-[[4.7,4.9],[6.5,4.9],[5.6,3.55]].forEach(p=>{
+
+// booth sepanjang kaca kiri (bangku + meja + 2 kursi bersandar)
+[-4.3,-1.7,0.9,3.5].forEach(z=>{
+  ibox(0.58,0.5,1.72,M.burgundy,-9.85,0.37,z);
+  ibox(0.2,0.95,1.72,M.burgundy,-10.12,0.82,z);
+  ibox(0.98,0.06,1.5,M.tableTop,-8.95,0.78,z);
+  ibox(0.09,0.66,0.09,M.steel,-8.95,0.45,z);
+  registerFurniture('Booth lantai 1',-9.35,z,1.75,1.72,0.12,0);
+  [-0.42,0.42].forEach(oz=>{
+    addSeat('Bangku booth lantai 1','sofa',-9.85,0.12,z+oz,Math.PI/2,0.62,
+      Math.atan2(2.4,-oz),Math.hypot(2.4,oz)); // berdiri lagi di lorong timur booth
+  });
+  chairIn(gIn1,-8.15,0.12,z-0.42,-Math.PI/2,'Kursi booth lantai 1');
+  chairIn(gIn1,-8.15,0.12,z+0.42,-Math.PI/2,'Kursi booth lantai 1');
+  pendant(gIn1,-8.95,5.15,3.2,z,0.2);
+});
+// lounge sofa L depan-kiri
+sofaIn(gIn1,-8.2,0.12,6.7,Math.PI,2.8,M.burgundy,'Sofa lounge lantai 1',1.5);
+sofaIn(gIn1,-9.75,0.12,5.35,Math.PI/2,1.6,M.burgundy,'Sofa lounge lantai 1',2.0);
+ibox(1.15,0.07,0.62,M.tableTop,-8.35,0.48,5.65); ibox(0.08,0.36,0.08,M.steel,-8.35,0.3,5.65);
+registerFurniture('Meja kopi lounge lantai 1',-8.35,5.65,1.15,0.62,0.12,0);
+// meja bundar + meja tinggi sisi timur
+tableSet(5.9,0.12,0,0,gIn1,'Meja lantai 1 timur');
+tableSet(5.9,0.12,2.85,0,gIn1,'Meja lantai 1 timur');
+[[5.3,5.85],[7.3,5.85],[6.9,4.35]].forEach(p=>{
   cyl(0.44,0.44,0.06,M.tableTop,p[0],1.12,p[1],gIn1,18);
   ibox(0.07,1.0,0.07,M.steel,p[0],0.62,p[1]);
-  stool(p[0]-0.68,0.12,p[1],gIn1); stool(p[0]+0.68,0.12,p[1],gIn1);
+  registerFurniture('Meja tinggi lantai 1',p[0],p[1],0.9,0.9,0.12,0);
+  stool(p[0]-0.68,0.12,p[1],gIn1,Math.PI/2,-Math.PI/2,'Stool meja tinggi lantai 1');
+  stool(p[0]+0.68,0.12,p[1],gIn1,-Math.PI/2,Math.PI/2,'Stool meja tinggi lantai 1');
 });
 
-// --- back rooms partition (toilet umum | dapur & gudang) ---
-const partZ=-4.2;
-ibox(2.2,3.8,0.18,M.plaster,-7.7,2.02,partZ);               // x -8.8..-6.6
-ibox(5.7,3.8,0.18,M.plaster,-2.65,2.02,partZ);              // x -5.5..0.2 (door gaps toilet -6.6..-5.5, kitchen 0.2..1.1)
-ibox(2.6,3.8,0.18,M.plaster,2.4,2.02,partZ);                // x 1.1..3.7
-ibox(0.18,3.8,1.85,M.plaster,-4.9,2.02,-5.12);              // toilet/kitchen divider
-ibox(1.1,1.6,0.18,M.plaster,-6.05,3.1,partZ);               // headers over doors
-ibox(0.9,1.6,0.18,M.plaster,0.65,3.1,partZ);
-ibox(2.2,1.05,0.05,M.woodH,-7.7,0.65,partZ+0.12);
-ibox(5.7,1.05,0.05,M.woodH,-2.65,0.65,partZ+0.12);
-ibox(2.6,1.05,0.05,M.woodH,2.4,0.65,partZ+0.12);
-doorLeaf(gIn1,0.12,-6.6,partZ,0.95,0.85,false,'toilet1'); doorLeaf(gIn1,0.12,1.1,partZ,-0.85,-0.7,false,'dapur');
-neonSign(neonTex([{text:'TOILET',size:92,y:92,color:'#39e6ff'}],640,185),1.5,0.43,-6.05,2.72,partZ+0.12,0,gIn1);
-neonSign(neonTex([{text:'DAPUR',size:92,y:92,color:'#ffb46b'}],640,185),1.5,0.43,0.65,2.72,partZ+0.12,0,gIn1);
-// toilet umum interior
-ibox(3.7,0.04,1.8,M.tile,-6.85,0.14,-5.12);
-wcUnit(gIn1,-8.15,0.12,-5.55,0); wcUnit(gIn1,-7.15,0.12,-5.55,0);
-ibox(0.06,1.7,0.85,M.plaster,-7.65,0.97,-5.55);
-sinkUnit(gIn1,-5.55,0.12,-5.7,1.5,0);
-// dapur & gudang interior
-shelfUnit(gIn1,'in1',-1.6,0.12,-5.78,4.6,2.5,3,0);
-ibox(0.95,1.95,0.8,M.steel,-4.25,1.1,-5.55); ibox(0.95,1.95,0.8,M.steel,-4.25,1.1,-4.68);
-ibox(2.6,0.9,0.65,M.steel,-1.7,0.57,-4.62); ibox(2.7,0.06,0.72,M.stoneTop,-1.7,1.05,-4.62);
-[[-2.5,-4.62],[-1.9,-4.62]].forEach(p=>cyl(0.17,0.17,0.03,M.darker,p[0],1.1,p[1],gIn1,16));
-[[1.9,-5.5],[1.9,-4.75],[2.75,-5.5]].forEach((p,i)=>{
+// ruang belakang: WC umum (barat) | dapur & gudang (tengah), partisi z -5
+const partZ=-5.0;
+ibox(2.8,5.1,0.18,M.plaster,-9.0,2.67,partZ);                // x -10,4..-7,6
+ibox(6.95,5.1,0.18,M.plaster,-3.075,2.67,partZ);             // x -6,55..0,4 (celah pintu WC -7,6..-6,55)
+ibox(1.05,2.75,0.18,M.plaster,-7.075,3.845,partZ);           // header pintu WC
+ibox(3.45,5.1,0.18,M.plaster,3.075,2.67,partZ);              // x 1,35..4,8 (celah dapur 0,4..1,35)
+ibox(0.95,2.75,0.18,M.plaster,0.875,3.845,partZ);            // header pintu dapur
+ibox(0.18,5.1,2.45,M.plaster,-6.4,2.67,-6.225);              // sekat WC/dapur
+ibox(2.8,1.05,0.05,M.woodH,-9.0,0.65,partZ+0.12);
+ibox(6.95,1.05,0.05,M.woodH,-3.075,0.65,partZ+0.12);
+ibox(3.45,1.05,0.05,M.woodH,3.075,0.65,partZ+0.12);
+doorLeaf(gIn1,0.12,-7.6,partZ,1.0,0.9,false,'toilet1');
+doorLeaf(gIn1,0.12,1.35,partZ,-0.9,-0.8,false,'dapur');
+neonSign(neonTex([{text:'TOILET',size:92,y:92,color:'#39e6ff'}],640,185),1.6,0.46,-7.075,3.15,partZ+0.12,0,gIn1);
+neonSign(neonTex([{text:'DAPUR',size:92,y:92,color:'#ffb46b'}],640,185),1.6,0.46,0.875,3.15,partZ+0.12,0,gIn1);
+// WC umum yang lega: 2 kloset, wastafel dobel, bangku + cermin
+ibox(3.6,0.04,2.05,M.tile,-8.4,0.14,-6.22);
+wcUnit(gIn1,-9.7,0.12,-6.75,0); wcUnit(gIn1,-8.55,0.12,-6.75,0);
+ibox(0.06,1.9,0.95,M.plaster,-9.12,1.07,-6.75);
+sinkUnit(gIn1,-7.35,0.12,-6.9,1.5,0);
+ibox(1.6,0.45,0.45,M.woodH,-9.35,0.35,-5.55);
+registerFurniture('Kloset WC umum',-9.7,-6.75,0.55,0.85,0.12,0);
+registerFurniture('Kloset WC umum',-8.55,-6.75,0.55,0.85,0.12,0);
+registerFurniture('Wastafel WC umum',-7.35,-6.9,1.56,0.6,0.12,0);
+registerFurniture('Bangku WC umum',-9.35,-5.55,1.6,0.45,0.12,0);
+// dapur & gudang yang lega
+shelfUnit(gIn1,'in1',-2.35,0.12,-6.95,5.6,3.2,4,0);
+registerFurniture('Rak dapur',-2.35,-6.95,5.6,0.45,0.12,0);
+ibox(0.95,2.1,0.8,M.steel,-5.75,1.17,-6.7); ibox(0.95,2.1,0.8,M.steel,-5.75,1.17,-5.65);
+registerFurniture('Kulkas dapur',-5.75,-6.7,0.95,0.8,0.12,0);
+registerFurniture('Kulkas dapur',-5.75,-5.65,0.95,0.8,0.12,0);
+ibox(3.4,0.9,0.7,M.steel,-2.6,0.57,-5.65); ibox(3.5,0.06,0.78,M.stoneTop,-2.6,1.05,-5.65);
+registerFurniture('Meja persiapan dapur',-2.6,-5.65,3.4,0.7,0.12,0);
+[[-3.5,-5.65],[-2.8,-5.65]].forEach(p=>cyl(0.17,0.17,0.03,M.darker,p[0],1.1,p[1],gIn1,16));
+[[2.2,-6.6],[2.2,-5.7],[3.4,-6.6],[3.4,-5.7]].forEach((p,i)=>{
   ibox(0.72,0.55,0.72,i%2?M.planter:M.woodH,p[0],0.4,p[1]);
   ibox(0.62,0.48,0.62,M.woodH,p[0],0.92,p[1]);
+  registerFurniture('Krat gudang dapur',p[0],p[1],0.72,0.72,0.12,0);
 });
-cyl(0.3,0.34,0.85,M.steel,3.15,0.55,-4.7,gIn1,14);          // keg
+cyl(0.3,0.34,0.85,M.steel,4.25,0.55,-5.7,gIn1,14);
+registerFurniture('Keg dapur',4.25,-5.7,0.68,0.68,0.12,0);
 
-// --- live stage right-back + staff/emergency room behind ---
-ibox(3.15,0.34,3.1,M.woodH,5.85,0.29,-2.75);
-const stageGlow=ibox(3.15,0.05,0.05,M.neonPurple,5.85,0.44,-1.18); stageGlow.castShadow=false;
-ibox(3.15,3.8,0.18,M.brickIn,5.85,2.02,-4.32);              // backdrop wall
-ibox(0.18,3.8,1.75,M.plaster,4.28,2.02,-5.18);
+// panggung live music timur-belakang (dinding belakangnya polos, tanpa EXIT)
+ibox(3.9,0.34,3.3,M.woodH,6.75,0.29,-3.35);
+registerFurniture('Panggung live music',6.75,-3.35,3.9,3.3,0.12,0);
+const stageGlow=ibox(3.9,0.05,0.05,M.neonPurple,6.75,0.44,-1.68); stageGlow.castShadow=false;
+ibox(3.9,5.1,0.18,M.brickIn,6.75,2.67,-5.0);
+ibox(0.18,5.1,2.45,M.plaster,4.8,2.67,-6.225);
 neonSign(neonTex([
   {text:'THE HAVEN',size:96,y:92,color:'#ff4dd8'},
-  {text:'BAR & LOUNGE',size:52,y:182,color:'#39e6ff'}],1024,240),2.9,0.68,5.85,2.85,-4.2,0,gIn1);
-// drum kit
+  {text:'BAR & LOUNGE',size:52,y:182,color:'#39e6ff'}],1024,240),3.2,0.75,6.75,3.7,-4.88,0,gIn1);
 const drumM=new THREE.MeshStandardMaterial({color:0x8a2432,roughness:.4});
-const bass=cyl(0.36,0.36,0.42,drumM,6.55,0.84,-3.55,gIn1,20); bass.rotation.x=Math.PI/2;
-cyl(0.34,0.34,0.03,M.cream,6.55,0.84,-3.32,gIn1,20).rotation.x=Math.PI/2;
-cyl(0.19,0.19,0.16,drumM,6.15,1.28,-3.5,gIn1,14); cyl(0.21,0.21,0.16,drumM,6.95,1.28,-3.5,gIn1,14);
-cyl(0.2,0.2,0.14,M.steel,5.95,0.95,-3.15,gIn1,14);
-[[5.8,-3.7],[7.3,-3.75]].forEach(p=>{
+const bass=cyl(0.36,0.36,0.42,drumM,7.55,0.84,-4.15,gIn1,20); bass.rotation.x=Math.PI/2;
+cyl(0.34,0.34,0.03,M.cream,7.55,0.84,-3.92,gIn1,20).rotation.x=Math.PI/2;
+cyl(0.19,0.19,0.16,drumM,7.15,1.28,-4.1,gIn1,14); cyl(0.21,0.21,0.16,drumM,7.95,1.28,-4.1,gIn1,14);
+cyl(0.2,0.2,0.14,M.steel,6.95,0.95,-3.75,gIn1,14);
+[[6.8,-4.3],[8.3,-4.35]].forEach(p=>{
   cyl(0.025,0.025,1.15,M.steel,p[0],1.05,p[1],gIn1,8);
   const cy=cyl(0.3,0.3,0.025,M.brass,p[0],1.66,p[1],gIn1,18); cy.rotation.z=0.16;
 });
-// mic stands, keyboard, guitar + amp, speakers, monitors
-[[4.95,-1.95],[5.85,-1.8]].forEach(p=>{
+[[5.7,-2.35],[6.7,-2.2]].forEach(p=>{
   cyl(0.022,0.022,1.55,M.darker,p[0],1.24,p[1],gIn1,8);
   const mic=cyl(0.045,0.055,0.2,M.darker,p[0],2.06,p[1]+0.06,gIn1,10); mic.rotation.x=0.7;
 });
-ibox(1.15,0.09,0.36,M.darker,4.85,1.32,-3.35);
-[[-0.4],[0.4]].forEach(o=>{ const leg=ibox(0.05,0.95,0.05,M.steel,4.85+o[0],0.9,-3.35); leg.rotation.z=o[0]>0?0.35:-0.35; });
-ibox(0.55,0.62,0.42,M.darker,7.05,0.77,-2.5);
+ibox(1.15,0.09,0.36,M.darker,5.55,1.32,-3.9);
+[[-0.4],[0.4]].forEach(o=>{ const leg=ibox(0.05,0.95,0.05,M.steel,5.55+o[0],0.9,-3.9); leg.rotation.z=o[0]>0?0.35:-0.35; });
+ibox(0.55,0.62,0.42,M.darker,8.05,0.77,-2.95);
 const gtr=new THREE.Mesh(new THREE.SphereGeometry(0.3,12,10),M.leather);
-gtr.scale.set(1,1.25,0.32); gtr.position.set(7.0,0.85,-2.15); gtr.rotation.z=0.24; gIn1.add(gtr);
-const neck=ibox(0.07,0.85,0.05,M.woodBeam,7.22,1.45,-2.15); neck.rotation.z=0.24;
-[[4.5,-1.45],[7.2,-1.45]].forEach(p=>{
+gtr.scale.set(1,1.25,0.32); gtr.position.set(8.0,0.85,-2.6); gtr.rotation.z=0.24; gIn1.add(gtr);
+const neck=ibox(0.07,0.85,0.05,M.woodBeam,8.22,1.45,-2.6); neck.rotation.z=0.24;
+[[5.25,-1.95],[8.25,-1.95]].forEach(p=>{
   ibox(0.52,1.05,0.45,M.darker,p[0],0.99,p[1]);
   cyl(0.17,0.17,0.04,M.chair,p[0],1.2,p[1]+0.24,gIn1,16).rotation.x=Math.PI/2;
   cyl(0.1,0.1,0.04,M.chair,p[0],0.72,p[1]+0.24,gIn1,14).rotation.x=Math.PI/2;
 });
-[[5.2,-1.55],[6.5,-1.55]].forEach(p=>{ const mon=ibox(0.55,0.34,0.4,M.darker,p[0],0.6,p[1]); mon.rotation.x=-0.5; });
-// lighting truss + spot heads
-const truss=cyl(0.045,0.045,3.4,M.steel,5.85,3.5,-1.65,gIn1,10); truss.rotation.z=Math.PI/2;
-[4.55,5.4,6.3,7.15].forEach((x,i)=>{
-  const head=cyl(0.09,0.13,0.3,M.darker,x,3.32,-1.65,gIn1,12); head.rotation.x=0.65;
-  const lens=cyl(0.105,0.105,0.03,i%2?M.cyanGlow:M.neonPurple,x,3.2,-1.56,gIn1,12); lens.rotation.x=0.65; lens.castShadow=false;
+[[6.1,-2.0],[7.4,-2.0]].forEach(p=>{ const mon=ibox(0.55,0.34,0.4,M.darker,p[0],0.6,p[1]); mon.rotation.x=-0.5; });
+const truss=cyl(0.045,0.045,3.9,M.steel,6.75,4.45,-2.05,gIn1,10); truss.rotation.z=Math.PI/2;
+[5.25,6.25,7.25,8.25].forEach((x,i)=>{
+  const head=cyl(0.09,0.13,0.3,M.darker,x,4.27,-2.05,gIn1,12); head.rotation.x=0.65;
+  const lens=cyl(0.105,0.105,0.03,i%2?M.cyanGlow:M.neonPurple,x,4.15,-1.96,gIn1,12); lens.rotation.x=0.65; lens.castShadow=false;
 });
-// staff / emergency room behind stage
-solidLeaf('exit',gIn1,6.9,0.12,-5.98,0.95,2.15,-1.0,0,[6.9,1.2,-6.0],M.darker,false);
-neonSign(neonTex([{text:'EXIT',size:110,y:100,color:'#3dff7a'}],512,200),0.85,0.33,6.9,2.55,-5.9,0,gIn1);
-[[5.0,-5.5],[5.85,-5.5]].forEach(p=>{ ibox(0.72,0.55,0.72,M.planter,p[0],0.4,p[1]); ibox(0.62,0.48,0.62,M.woodH,p[0],0.92,p[1]); });
-ibox(1.5,1.9,0.45,M.chair,7.95,1.07,-5.55);                  // lockers
 
-// --- internal stair, right wall, up to VIP ---
-const stX=8.15, stZ0=3.55, RISERS=23, rH=(L2F-0.12)/RISERS, rT=0.27;
-// 22 treads + landing as riser 23: last tread top 0.12+22*rH, landing top L2F,
-// landing front edge z = stZ0-rT*22 = -2.39, inside slab opening z -3.3..0.9
+// tangga dalam sisi timur: 31 pijakan + landing, naik ke utara ke VIP
+const stX=9.55, stZ0=5.6, RISERS=32, rH=(L2F-0.12)/RISERS, rT=0.27;
 for(let i=0;i<RISERS-1;i++){
   const ty=0.12+rH*(i+1), tz=stZ0-rT*(i+0.5);
-  ibox(1.15,0.07,rT+0.05,M.woodH,stX,ty-0.035,tz);
-  ibox(1.15,0.025,0.035,M.brass,stX,ty-0.012,tz+(rT+0.05)/2-0.017); // nosing
+  ibox(1.25,0.07,rT+0.05,M.woodH,stX,ty-0.035,tz);
+  ibox(1.25,0.025,0.035,M.brass,stX,ty-0.012,tz+(rT+0.05)/2-0.017);
 }
 const stLen=Math.hypot(rT*(RISERS-1),rH*(RISERS-1));
 const stAng=Math.atan2(rH*(RISERS-1),rT*(RISERS-1));
-const stringer=ibox(0.06,0.34,stLen,M.darker,stX-0.55,(0.12+L2F)/2-0.18,stZ0-rT*(RISERS-1)/2);
+const stringer=ibox(0.06,0.34,stLen,M.darker,stX-0.6,(0.12+L2F)/2-0.18,stZ0-rT*(RISERS-1)/2);
 stringer.rotation.x=stAng;
-// handrails end at z=-2.39, y=L2F+1.0: exactly the landing edge / guard top rail
-const hand=ibox(0.055,0.055,stLen,M.steel,stX-0.55,(0.12+L2F)/2+1.0,stZ0-rT*(RISERS-1)/2);
+const hand=ibox(0.055,0.055,stLen,M.steel,stX-0.6,(0.12+L2F)/2+1.0,stZ0-rT*(RISERS-1)/2);
 hand.rotation.x=stAng;
-const wallHand=ibox(0.05,0.05,stLen,M.steel,8.66,(0.12+L2F)/2+1.0,stZ0-rT*(RISERS-1)/2);
+const wallHand=ibox(0.05,0.05,stLen,M.steel,HW-0.24,(0.12+L2F)/2+1.0,stZ0-rT*(RISERS-1)/2);
 wallHand.rotation.x=stAng;
 for(let i=0;i<RISERS-1;i+=2){
   const y=0.12+rH*(i+1), z=stZ0-rT*(i+0.5);
-  ibox(0.04,1.0,0.04,M.steel,stX-0.55,y+0.5,z);
+  ibox(0.04,1.0,0.04,M.steel,stX-0.6,y+0.5,z);
 }
 for(let i=2;i<RISERS-1;i+=4){
   const y=0.12+rH*(i+1), z=stZ0-rT*(i+0.5);
-  ibox(0.13,0.04,0.04,M.steel,8.71,y+0.97,z); // wall-rail brackets
+  ibox(0.13,0.04,0.04,M.steel,HW-0.19,y+0.97,z);
 }
-ibox(0.06,1.0,0.06,M.steel,stX-0.55,0.62,stZ0+0.07); // bottom newel, entry lane east of it stays clear
-solidLeaf('gudangTangga',gIn1,stX-0.6,0.12,0.55,0.85,1.7,0,0.9,[stX-0.6,1.0,0.55],M.woodH,true); // under-stair storage door
-pottedPlant(6.95,0.12,4.05,1.1,gIn1); // west of stair entry, not in the approach lane
-pottedPlant(-8.15,0.12,-3.55,1.0,gIn1);
-pottedPlant(3.15,0.12,5.55,1.0,gIn1);
-// TV screen on right wall + poster
-ibox(0.07,1.05,1.85,M.darker,8.72,2.35,4.7);
-const tv=plane(1.7,0.92,M.screen,8.67,2.35,4.7,-Math.PI/2,gIn1); tv.castShadow=false;
-neonSign(neonTex([{text:'LIVE',size:120,y:105,color:'#ff4dd8'}],512,215),0.95,0.4,3.05,2.5,partZ+0.12,0,gIn1);
+ibox(0.06,1.0,0.06,M.steel,stX-0.6,0.62,stZ0+0.07);
+// dinding barat bawah tangga + gudang bawah tangga (pintu geser tetap ada)
+ibox(0.14,2.5,2.0,M.plaster,8.9,1.37,0.35);
+ibox(0.14,2.5,3.35,M.plaster,8.9,1.37,4.125);
+ibox(0.14,0.6,0.9,M.plaster,8.9,2.32,1.8);
+ibox(1.4,2.2,0.14,M.plaster,9.6,1.22,0.8);
+ibox(1.4,1.65,0.14,M.plaster,9.6,0.945,2.8); // di bawah pijakan tangga, tidak menembus jalur naik
+solidLeaf('gudangTangga',gIn1,8.82,0.12,1.8,0.9,1.9,0,0.95,[8.82,1.05,1.8],M.woodH,true);
+ibox(0.62,0.48,0.62,M.woodH,9.75,0.36,1.35);
+ibox(0.62,0.48,0.62,M.planter,9.75,0.36,2.25);
+pottedPlant(8.25,0.12,6.35,1.1,gIn1);
+pottedPlant(-9.65,0.12,-4.35,1.0,gIn1);
+pottedPlant(3.55,0.12,6.75,1.0,gIn1);
+ibox(0.07,1.05,1.85,M.darker,HW-0.18,3.3,6.6);
+const tv=plane(1.7,0.92,M.screen,HW-0.23,3.3,6.6,-Math.PI/2,gIn1); tv.castShadow=false;
+neonSign(neonTex([{text:'LIVE',size:120,y:105,color:'#ff4dd8'}],512,215),0.95,0.4,3.35,3.35,partZ+0.12,0,gIn1);
 
-// ceiling, beams, ducts (hidden in cutaway)
+// plafon lantai 1 bersegmen di sekitar bukaan tangga (x 8,85..10,4, z -3,67..0,8)
 PARENT=gCeil1;
-// ceiling segmented around the stair opening (x 7.45..8.95, z -3.3..0.9), same as slab above
-ibox(16.4,0.1,12.4,M.ceilMat,-0.75,3.92,0).castShadow=true;
-ibox(1.5,0.1,2.9,M.ceilMat,8.2,3.92,-4.75);
-ibox(1.5,0.1,5.3,M.ceilMat,8.2,3.92,3.55);
-[-4.8,2.4,4.8].forEach(z=>ibox(17.9,0.3,0.26,M.dark,0,3.72,z));
-[-2.4,0].forEach(z=>ibox(16.4,0.3,0.26,M.dark,-0.75,3.72,z)); // stop west of stairwell headroom
-const duct1=cyl(0.27,0.27,15.95,M.potGrey,-0.525,3.5,-3.5,gCeil1,16); duct1.rotation.z=Math.PI/2;
-const duct2=cyl(0.22,0.22,17,M.potGrey,0,3.55,3.6,gCeil1,14); duct2.rotation.z=Math.PI/2;
+ibox(19.25,0.1,14.6,M.ceilMat,-0.775,5.24,0).castShadow=true;
+ibox(1.55,0.1,3.63,M.ceilMat,9.625,5.24,-5.485);
+ibox(1.55,0.1,6.5,M.ceilMat,9.625,5.24,4.05);
+[-5.8,3.4,5.8].forEach(z=>ibox(20.5,0.3,0.26,M.dark,0,5.02,z));
+[-2.9,0].forEach(z=>ibox(19.25,0.3,0.26,M.dark,-0.775,5.02,z));
+const duct1=cyl(0.27,0.27,18.6,M.potGrey,-1.1,4.82,-4.3,gCeil1,16); duct1.rotation.z=Math.PI/2;
+const duct2=cyl(0.22,0.22,19.8,M.potGrey,0,4.87,4.6,gCeil1,14); duct2.rotation.z=Math.PI/2;
 PARENT=root;
 
-// ---------- INTERIOR Lantai 2: VIP Lounge ----------
+// ---------- INTERIOR lantai 2: VIP lounge, biliar lega di tengah ----------
 PARENT=gIn2;
-// floor finish segmented around the stair opening (x 7.45..8.83, z -3.3..0.9)
-ibox(6.475,0.045,8.55,M.deck,4.2125,L2Y+0.02,-1.55);
-ibox(1.375,0.045,2.525,M.deck,8.1375,L2Y+0.02,-4.5625);
-ibox(1.375,0.045,1.825,M.deck,8.1375,L2Y+0.02,1.8125);
-ibox(4.7,0.03,3.5,M.rug,3.7,L2Y+0.055,-0.5);
-// billiard table
-const pool=new THREE.Group(); pool.position.set(3.7,L2Y,-0.5); gIn2.add(pool);
+// lantai VIP bersegmen di sekitar bukaan tangga (x 8,85..10,4, z -3,67..0,8)
+ibox(10.05,0.045,11.2,M.deck,3.825,L2Y+0.02,-1.5);
+ibox(1.55,0.045,3.43,M.deck,9.625,L2Y+0.02,-5.385);
+ibox(1.55,0.045,3.3,M.deck,9.625,L2Y+0.02,2.45);
+ibox(5.6,0.03,4.2,M.rug,4.2,L2Y+0.055,-0.7);
+// meja biliar: bebas >1,4 m dunia di semua sisi buat berdiri + ayun stik
+const pool=new THREE.Group(); pool.position.set(4.2,L2Y,-0.7); gIn2.add(pool);
 ibox(2.9,0.3,1.64,M.woodH,0,0.66,0,pool);
 ibox(2.56,0.07,1.3,M.felt,0,0.84,0,pool);
 ibox(2.9,0.09,0.17,M.woodBeam,0,0.85,0.735,pool); ibox(2.9,0.09,0.17,M.woodBeam,0,0.85,-0.735,pool);
 ibox(0.17,0.09,1.3,M.woodBeam,1.365,0.85,0,pool); ibox(0.17,0.09,1.3,M.woodBeam,-1.365,0.85,0,pool);
 [[-1.28,-0.65],[0,-0.68],[1.28,-0.65],[-1.28,0.65],[0,0.68],[1.28,0.65]].forEach(p=>cyl(0.075,0.075,0.05,M.darker,p[0],0.88,p[1],pool,12));
 [[-1.25,-0.62],[1.25,-0.62],[-1.25,0.62],[1.25,0.62]].forEach(p=>ibox(0.18,0.55,0.18,M.woodBeam,p[0],0.28,p[1],pool));
+registerFurniture('Meja biliar VIP',4.2,-0.7,2.9,1.64,L2Y,0);
 const ballCols=[0xf2c230,0x2456c8,0xc22e2e,0x5b2a86,0xe07b24,0x1e7a4c,0x7a2e2e,0x222226];
 let bi=0;
 for(let r=0;r<4;r++) for(let k=0;k<=r;k++){
@@ -883,62 +957,69 @@ const cueBall=new THREE.Mesh(new THREE.SphereGeometry(0.047,12,10),M.cream);
 cueBall.position.set(-0.75,0.925,0.12); pool.add(cueBall);
 const cue=cyl(0.014,0.02,1.45,M.tableTop,-0.25,0.94,0.3,pool,8);
 cue.rotation.z=Math.PI/2; cue.rotation.y=0.35;
-// billiard pendant bar
-ibox(1.9,0.06,0.08,M.darker,3.7,L2Y+2.25,-0.5);
-[-0.75,0,0.75].forEach(o=>pendant(gIn2,3.7+o,L2Y+3.45,L2Y+2.05,-0.5,0.24));
-// DJ booth back-left/center
-ibox(2.7,0.18,1.7,M.deck,2.6,L2Y+0.09,-4.65);
-ibox(1.95,1.02,0.82,M.dark,2.6,L2Y+0.69,-4.5);
-ibox(2.05,0.07,0.92,M.stoneTop,2.6,L2Y+1.24,-4.5);
-const djFrame=ibox(1.7,0.72,0.04,M.cyanGlow,2.6,L2Y+0.66,-4.07); djFrame.castShadow=false;
-ibox(1.5,0.54,0.03,M.dark,2.6,L2Y+0.66,-4.05);
-const djStrip=ibox(1.95,0.05,0.04,M.neonPurple,2.6,L2Y+1.12,-4.07); djStrip.castShadow=false;
-[-0.48,0.48].forEach(o=>{ cyl(0.21,0.21,0.05,M.darker,2.6+o,L2Y+1.31,-4.5,gIn2,20); cyl(0.16,0.16,0.02,M.chair,2.6+o,L2Y+1.35,-4.5,gIn2,20); });
-ibox(0.34,0.06,0.4,M.chair,2.6,L2Y+1.31,-4.5);
-[[1.35],[3.85]].forEach(p=>{
-  ibox(0.05,1.5,0.05,M.steel,p[0],L2Y+0.75,-4.85);
-  ibox(0.42,0.62,0.38,M.darker,p[0],L2Y+1.8,-4.85);
-  cyl(0.13,0.13,0.04,M.chair,p[0],L2Y+1.85,-4.64,gIn2,14).rotation.x=Math.PI/2;
+ibox(1.9,0.06,0.08,M.darker,4.2,L2Y+2.75,-0.7);
+[-0.75,0,0.75].forEach(o=>pendant(gIn2,4.2+o,L2Y+4.75,L2Y+2.55,-0.7,0.24));
+// DJ booth utara-tengah
+ibox(2.7,0.18,1.7,M.deck,4.7,L2Y+0.09,-6.15);
+ibox(1.95,1.02,0.82,M.dark,4.7,L2Y+0.69,-6.0);
+ibox(2.05,0.07,0.92,M.stoneTop,4.7,L2Y+1.24,-6.0);
+registerFurniture('DJ booth VIP',4.7,-6.15,2.7,1.7,L2Y,0);
+const djFrame=ibox(1.7,0.72,0.04,M.cyanGlow,4.7,L2Y+0.66,-5.57); djFrame.castShadow=false;
+ibox(1.5,0.54,0.03,M.dark,4.7,L2Y+0.66,-5.55);
+const djStrip=ibox(1.95,0.05,0.04,M.neonPurple,4.7,L2Y+1.12,-5.57); djStrip.castShadow=false;
+[-0.48,0.48].forEach(o=>{ cyl(0.21,0.21,0.05,M.darker,4.7+o,L2Y+1.31,-6.0,gIn2,20); cyl(0.16,0.16,0.02,M.chair,4.7+o,L2Y+1.35,-6.0,gIn2,20); });
+ibox(0.34,0.06,0.4,M.chair,4.7,L2Y+1.31,-6.0);
+[[3.35],[6.05]].forEach(p=>{
+  ibox(0.05,1.5,0.05,M.steel,p[0],L2Y+0.75,-6.35);
+  ibox(0.42,0.62,0.38,M.darker,p[0],L2Y+1.8,-6.35);
+  cyl(0.13,0.13,0.04,M.chair,p[0],L2Y+1.85,-6.14,gIn2,14).rotation.x=Math.PI/2;
 });
 neonSign(neonTex([
   {text:'VIP',size:130,y:100,color:'#ff4dd8'},
-  {text:'LOUNGE',size:64,y:205,color:'#39e6ff'}],640,270),1.7,0.72,2.6,L2Y+2.45,-5.7,0,gIn2);
-// burgundy L-sofas left + coffee tables
-sofaIn(gIn2,1.62,L2Y,1.15,Math.PI/2,2.7,M.burgundy);
-sofaIn(gIn2,2.85,L2Y,2.18,Math.PI,2.5,M.burgundy);
-ibox(1.15,0.07,0.62,M.tableTop,2.75,L2Y+0.44,1.15); ibox(0.08,0.4,0.08,M.steel,2.75,L2Y+0.22,1.15);
-sofaIn(gIn2,1.62,L2Y,-2.15,Math.PI/2,2.5,M.burgundy);
-sofaIn(gIn2,2.75,L2Y,-3.25,0,2.3,M.burgundy);
-ibox(1.05,0.07,0.58,M.tableTop,2.7,L2Y+0.44,-2.15); ibox(0.08,0.4,0.08,M.steel,2.7,L2Y+0.22,-2.15);
-// mini bar VIP right + bottle shelf + stools
-counter2(0.62,2.8,6.55,-0.1);
-shelfUnit(gIn2,'in2',5.8,L2Y,-3.62,1.9,2.5,3,0);
-[-1.15,-0.1,0.95].forEach(z=>stool(5.72,L2Y,z,gIn2));
-pendant(gIn2,6.55,L2Y+3.45,L2Y+2.3,-0.85,0.17); pendant(gIn2,6.55,L2Y+3.45,L2Y+2.3,0.65,0.17);
-neonSign(neonTex([{text:'MINI BAR',size:84,y:88,color:'#ffb46b'}],768,180),1.5,0.35,5.8,L2Y+2.78,-3.5,0,gIn2);
-// cocktail high table near glass
-cyl(0.44,0.44,0.06,M.tableTop,4.55,L2Y+1.06,1.85,gIn2,18);
-ibox(0.07,1.02,0.07,M.steel,4.55,L2Y+0.53,1.85);
-stool(3.9,L2Y,1.85,gIn2); stool(5.2,L2Y,1.85,gIn2);
-// toilet VIP back-right
-ibox(0.18,3.5,1.15,M.plaster,6.9,L2Y+1.75,-5.22);
-ibox(0.18,1.5,0.95,M.plaster,6.9,L2Y+2.75,-4.18);
-ibox(1.9,3.5,0.18,M.plaster,7.85,L2Y+1.75,-3.7);
-doorLeaf(gIn2,L2Y,6.9,-4.65,0.85,0.8,true,'toiletVip');
-ibox(1.8,0.04,2.0,M.tile,7.85,L2Y+0.05,-4.75);
-wcUnit(gIn2,8.25,L2Y,-5.35,0);
-sinkUnit(gIn2,7.35,L2Y,-5.62,1.05,0);
-neonSign(neonTex([{text:'TOILET VIP',size:80,y:88,color:'#39e6ff'}],832,180),1.45,0.31,6.78,L2Y+2.35,-4.18,-Math.PI/2,gIn2);
-// stairwell landing + guard railing around opening. Built in gIn1 (always visible)
-// so the stair-to-L2 connection reads in the Interior Lt. 1 cutaway too, where
-// the rest of the upper floor is hidden. Landing z -3.3..-2.39 meets the last
-// tread riser at z=-2.39; exit west from the landing onto the VIP floor.
-ibox(1.38,0.41,0.91,M.dark,8.14,4.205,-2.845,gIn1);       // landing slab chunk in the opening
-ibox(1.38,0.045,0.91,M.deck,8.14,L2Y+0.02,-2.845,gIn1);   // finish, top = L2F flush with VIP floor
-ibox(1.05,0.415,0.91,M.dark,6.925,4.1975,-2.845,gIn1);    // exit apron slab west of landing
-ibox(1.05,0.047,0.91,M.deck,6.925,L2Y+0.021,-2.845,gIn1); // apron finish at L2F level
-ibox(0.06,0.06,3.29,M.steel,7.45,L2F-0.03,-0.745,gIn1);   // opening west edge trim
-ibox(1.38,0.06,0.06,M.steel,8.14,L2F-0.03,0.9,gIn1);      // opening south edge trim
+  {text:'LOUNGE',size:64,y:205,color:'#39e6ff'}],640,270),1.9,0.8,4.7,L2Y+3.35,-6.82,0,gIn2);
+// dua lounge sofa L di barat, tidak lagi bertumpuk dengan biliar/DJ
+sofaIn(gIn2,0.05,L2Y,1.15,Math.PI/2,2.9,M.burgundy,'Sofa VIP selatan',2.2);
+sofaIn(gIn2,1.55,L2Y,3.15,Math.PI,2.8,M.burgundy,'Sofa VIP selatan',1.5);
+ibox(1.15,0.07,0.62,M.tableTop,1.35,L2Y+0.44,1.15); ibox(0.08,0.4,0.08,M.steel,1.35,L2Y+0.22,1.15);
+registerFurniture('Meja kopi VIP selatan',1.35,1.15,1.15,0.62,L2Y,0);
+sofaIn(gIn2,0.05,L2Y,-2.75,Math.PI/2,2.7,M.burgundy,'Sofa VIP utara',2.2);
+sofaIn(gIn2,1.45,L2Y,-4.65,0,2.6,M.burgundy,'Sofa VIP utara',1.35);
+ibox(1.05,0.07,0.58,M.tableTop,1.3,L2Y+0.44,-2.75); ibox(0.08,0.4,0.08,M.steel,1.3,L2Y+0.22,-2.75);
+registerFurniture('Meja kopi VIP utara',1.3,-2.75,1.05,0.58,L2Y,0);
+// mini bar VIP timur + rak botol dinding timur + stool
+counter2(0.65,3.2,7.95,-0.7);
+registerFurniture('Mini bar VIP',7.95,-0.7,0.9,3.45,L2Y,0);
+shelfUnit(gIn2,'in2',10.02,L2Y,-3.55,2.2,2.9,4,-Math.PI/2);
+registerFurniture('Rak botol mini bar VIP',10.02,-3.55,0.45,2.2,L2Y,0);
+[-1.8,-0.7,0.4].forEach(z=>stool(7.0,L2Y,z,gIn2,Math.PI/2,-Math.PI/2,'Stool mini bar VIP'));
+pendant(gIn2,7.95,L2Y+4.75,L2Y+2.8,-1.55,0.17); pendant(gIn2,7.95,L2Y+4.75,L2Y+2.8,0.15,0.17);
+neonSign(neonTex([{text:'MINI BAR',size:84,y:88,color:'#ffb46b'}],768,180),1.6,0.38,7.95,L2Y+3.55,-2.42,0,gIn2);
+// meja koktail selatan biliar
+[[4.7,2.85],[7.35,2.85]].forEach(p=>{
+  cyl(0.44,0.44,0.06,M.tableTop,p[0],L2Y+1.06,p[1],gIn2,18);
+  ibox(0.07,1.02,0.07,M.steel,p[0],L2Y+0.53,p[1]);
+  registerFurniture('Meja koktail VIP',p[0],p[1],0.9,0.9,L2Y,0);
+  stool(p[0]-0.68,L2Y,p[1],gIn2,Math.PI/2,-Math.PI/2,'Stool koktail VIP');
+  stool(p[0]+0.68,L2Y,p[1],gIn2,-Math.PI/2,Math.PI/2,'Stool koktail VIP');
+});
+// WC VIP timur-utara yang lega
+ibox(0.18,4.7,1.55,M.plaster,8.3,L2Y+2.35,-6.325);
+ibox(0.18,2.35,0.85,M.plaster,8.3,L2Y+3.525,-5.125);
+ibox(2.1,4.7,0.18,M.plaster,9.35,L2Y+2.35,-4.7);
+doorLeaf(gIn2,L2Y,8.3,-5.55,0.85,0.8,true,'toiletVip');
+ibox(1.95,0.04,2.25,M.tile,9.35,L2Y+0.05,-5.9);
+wcUnit(gIn2,9.75,L2Y,-6.65,0);
+sinkUnit(gIn2,8.95,L2Y,-6.85,1.05,0);
+registerFurniture('Kloset WC VIP',9.75,-6.65,0.55,0.85,L2Y,0);
+registerFurniture('Wastafel WC VIP',8.95,-6.85,1.11,0.6,L2Y,0);
+neonSign(neonTex([{text:'TOILET VIP',size:80,y:88,color:'#39e6ff'}],832,180),1.55,0.34,8.18,L2Y+3.0,-5.125,-Math.PI/2,gIn2);
+// landing tangga dalam + guard bukaan (di gIn1 supaya tetap terbaca di cutaway)
+ibox(1.55,0.41,0.9,M.dark,9.625,5.545,-3.22,gIn1);
+ibox(1.55,0.045,0.9,M.deck,9.625,L2Y+0.02,-3.22,gIn1);
+ibox(1.05,0.41,0.9,M.dark,8.325,5.545,-3.22,gIn1);
+ibox(1.05,0.045,0.9,M.deck,8.325,L2Y+0.02,-3.22,gIn1);
+ibox(0.06,0.06,4.47,M.steel,8.85,L2F-0.03,-1.435,gIn1);
+ibox(1.55,0.06,0.06,M.steel,9.625,L2F-0.03,0.8,gIn1);
 function guard2(x1,z1,x2,z2){
   const len=Math.hypot(x2-x1,z2-z1), ang=Math.atan2(z2-z1,x2-x1);
   const g=new THREE.Group(); g.position.set((x1+x2)/2,L2F,(z1+z2)/2); g.rotation.y=-ang; gIn1.add(g);
@@ -946,34 +1027,34 @@ function guard2(x1,z1,x2,z2){
   const n=Math.max(2,Math.round(len/0.55));
   for(let i=0;i<=n;i++) ibox(0.04,1.0,0.04,M.steel,-len/2+len*i/n,0.5,0,g);
 }
-guard2(7.45,-2.39,7.45,0.9); // west guard; gap z -3.3..-2.39 is the landing exit
-guard2(7.45,0.9,8.8,0.9);    // south guard
-ibox(0.21,0.055,0.055,M.steel,7.525,L2F+1.0,-2.39,gIn1); // handrail-to-guard connector at landing corner
-pottedPlant(1.55,L2Y,-5.25,1.15,gIn2); pottedPlant(4.55,L2Y,-5.3,1.0,gIn2);
-pottedPlant(8.3,L2Y,2.15,1.0,gIn2);
-// L2 ceiling beams + duct (hidden with roof in cutaway)
+guard2(8.85,-2.77,8.85,0.8); // celah keluar landing z -3,67..-2,77
+guard2(8.85,0.8,10.35,0.8);
+ibox(0.21,0.055,0.055,M.steel,8.925,L2F+1.0,-2.77,gIn1);
+pottedPlant(-0.55,L2Y,-6.45,1.15,gIn2); pottedPlant(6.75,L2Y,-6.45,1.0,gIn2);
+pottedPlant(9.75,L2Y,3.45,1.0,gIn2);
+// balok plafon VIP
 PARENT=gRoof;
-[-4.6,-2.2,0.2,2.4].forEach(z=>ibox(8.1,0.28,0.24,M.dark,4.9,L2Y+L2H-0.2,z));
-const duct3=cyl(0.24,0.24,8.4,M.potGrey,7.9,L2Y+L2H-0.55,-1.55,gRoof,14); duct3.rotation.x=Math.PI/2;
+[-5.6,-3.0,-0.4,2.2,3.7].forEach(z=>ibox(11.4,0.28,0.24,M.dark,4.6,L2Y+L2H-0.2,z));
+const duct3=cyl(0.24,0.24,10.6,M.potGrey,8.9,L2Y+L2H-0.55,-1.5,gRoof,14); duct3.rotation.x=Math.PI/2;
 PARENT=root;
 
-// interior lights (day/night intensities registered)
-addIntLight(0xffb46b,-0.7,2.95,0.7,0.3,1.1,15,gIn1);
-addIntLight(0xffa95e,-7.2,2.8,0.4,0.2,0.75,11,gIn1);
-addIntLight(0xc44dff,5.85,3.0,-2.1,0.35,1.0,10,gIn1);
-addIntLight(0xffc98a,3.8,L2Y+2.9,-0.6,0.3,1.05,14,gIn2);
-addIntLight(0x39c8ff,2.6,L2Y+1.7,-3.8,0.18,0.65,8,gIn2);
+// lampu interior (intensitas siang/malam terdaftar)
+addIntLight(0xffb46b,-1.1,4.35,0.7,0.3,1.1,17,gIn1);
+addIntLight(0xffa95e,-8.2,4.1,0.4,0.2,0.75,12,gIn1);
+addIntLight(0xc44dff,6.75,4.35,-2.6,0.35,1.0,11,gIn1);
+addIntLight(0xffc98a,4.2,L2Y+4.1,-0.7,0.3,1.05,16,gIn2);
+addIntLight(0x39c8ff,4.7,L2Y+2.4,-5.2,0.18,0.65,9,gIn2);
 buildBottles();
-  return { root, doors: DOORS }
+  return { root, doors: DOORS, seats: SEATS, furniture: FURNITURE }
 }
 
 // ---- collider & lantai pijak (koordinat model, anak root yang ter-skala) ----
 // Collider = box tak terlihat; extractWorldData mengambil segitiga vertikalnya
-// jadi segmen dinding (termasuk rentang y-nya, jadi railing lantai 2 tidak
-// menghalangi pemain di lantai 1 dan sebaliknya). Celah ditinggalkan di semua
-// bukaan pintu; daun pintu gesernya sendiri tidak punya collider, tapi pintu
-// sudah terbuka penuh sebelum pemain sampai (radius buka > jarak tabrak).
-function addHavenCollision(root) {
+// jadi segmen dinding (termasuk rentang y-nya). Celah hanya di bukaan pintu
+// yang masih ada; dinding belakang dan dinding bawah tangga luar sekarang
+// penuh tanpa celah. Daun pintu geser tidak punya collider, tapi pintu
+// sudah terbuka penuh sebelum pemain sampai.
+function addHavenCollision(root, furniture = []) {
   const mat = new THREE.MeshBasicMaterial({ visible: false })
   function wall(w, h, d, x, y, z) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
@@ -983,89 +1064,61 @@ function addHavenCollision(root) {
     root.add(m)
     return m
   }
-  // dinding dari rentang x/z dan rentang y (lebih gampang dibaca)
   const wx = (x1, x2, z, y1, y2) => wall(x2 - x1, y2 - y1, 0.24, (x1 + x2) / 2, (y1 + y2) / 2, z)
   const wz = (z1, z2, x, y1, y2) => wall(0.24, y2 - y1, z2 - z1, x, (y1 + y2) / 2, (z1 + z2) / 2)
   const box2 = (x1, x2, z1, z2, y1, y2) => wall(x2 - x1, y2 - y1, z2 - z1, (x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2)
+  const { halfWidth: HW, halfDepth: HD, l1Height: L1H, l2DeckY: L2, l2Height: L2H } = HAVEN_LAYOUT.model
+  const MID_Y = 0.14 + 18 * ((L2 - 0.14) / 36) // bordes tengah tangga luar
 
-  // eksterior lantai 1 (celah: pintu utama, EXIT belakang, pintu staf kanan)
-  wx(-9, -5.45, 6.18, 0, 4); wx(-3.15, 9, 6.18, 0, 4)
-  wx(-9, 6.42, -6.18, 0, 4); wx(7.38, 9, -6.18, 0, 4)
-  wz(-6.25, 6.25, -8.95, 0, 4)
-  wz(-6.25, 5.3, 8.95, 0, 4)
-  // partisi belakang lantai 1 (celah toilet & dapur) + sekat toilet/dapur
-  wx(-8.8, -6.6, -4.2, 0, 3.9); wx(-5.5, 0.2, -4.2, 0, 3.9); wx(1.1, 3.7, -4.2, 0, 3.9)
-  wz(-6.1, -4.2, -4.9, 0, 3.9)
-  // panggung + dinding backdrop-nya
-  box2(4.28, 7.43, -4.35, -1.18, 0, 1.0)
-  wx(4.28, 7.43, -4.32, 1.0, 3.9)
-  wz(-6.1, -4.32, 4.28, 0, 3.9)
-  // pulau bar tengah, booth kiri, sofa L depan-kiri, kolom
-  box2(-3.85, 2.45, -1.65, 2.1, 0, 1.25)
-  box2(-8.85, -6.95, -3.65, 4.25, 0, 1.1)
-  box2(-8.65, -5.0, 3.85, 6.05, 0, 1.1)
-  box2(-5.5, -5.1, 2.7, 3.1, 0, 3.9); box2(3.4, 3.8, 2.7, 3.1, 0, 3.9)
-  // meja-meja lantai 1
-  ;[[5.1, 0.9], [5.1, 2.75]].forEach((p) => box2(p[0] - 0.45, p[0] + 0.45, p[1] - 0.45, p[1] + 0.45, 0, 0.85))
-  ;[[4.7, 4.9], [6.5, 4.9], [5.6, 3.55]].forEach((p) => box2(p[0] - 0.28, p[0] + 0.28, p[1] - 0.28, p[1] + 0.28, 0, 1.15))
-  // isi toilet umum & dapur
-  box2(-8.65, -6.7, -6.05, -5.05, 0, 0.9); box2(-6.32, -4.78, -6.05, -5.38, 0, 0.95)
-  box2(-4.72, -3.78, -6.0, -4.25, 0, 2.0); box2(-3.0, -0.4, -4.95, -4.28, 0, 1.05)
-  box2(-3.9, 0.7, -6.05, -5.5, 0, 2.5); box2(1.5, 3.15, -5.95, -4.35, 0, 1.3)
-  // ruang staf belakang panggung
-  box2(7.5, 8.42, -5.8, -5.3, 0, 1.95); box2(4.6, 6.25, -5.9, -5.1, 0, 1.25)
-  // sisi barat tangga dalam (gudang bawah tangga tertutup, masuk dari depan)
-  wz(-2.39, 3.55, 7.55, 0, 2.3)
+  // eksterior lantai 1 (satu-satunya celah: pintu utama di depan)
+  wx(-HW, -6.5, HD, 0, L1H); wx(-3.9, HW, HD, 0, L1H)
+  wx(-HW, HW, -HD, 0, L1H)
+  wz(-HD, HD, -HW, 0, L1H)
+  wz(-HD, HD, HW, 0, L1H)
+  // partisi belakang lantai 1 (celah WC & dapur) + sekat WC/dapur
+  wx(-HW, -7.6, -5, 0, 5.2); wx(-6.55, 0.4, -5, 0, 5.2); wx(1.35, 4.8, -5, 0, 5.2)
+  wz(-HD, -5, -6.4, 0, 5.2)
+  wx(4.8, 8.7, -5, 0, 5.2); wz(-HD, -5, 4.8, 0, 5.2) // backdrop panggung + sekat dapur
+  // dinding barat bawah tangga dalam (celah pintu gudang z 1,35..2,25)
+  wz(-2.77, 1.35, 8.9, 0, 2.6); wz(2.25, 5.6, 8.9, 0, 2.6)
+  wx(8.9, HW, 0.8, 0, 2.3); wx(8.9, HW, 2.8, 0, 1.75) // partisi gudang di bawah pijakan
 
-  const L2 = 4.41
   // VIP lantai 2 (celah pintu VIP di depan)
-  wx(0.8, 9, -5.95, L2, L2 + 3.5)
-  wz(-6, 2.95, 8.9, L2, L2 + 3.5)
-  wz(-6, 2.95, 0.92, L2, L2 + 3.5)
-  wx(0.8, 5.35, 2.95, L2, L2 + 3.5); wx(7.25, 9, 2.95, L2, L2 + 3.5)
-  // partisi toilet VIP (celah pintu di sisi barat)
-  wz(-5.85, -4.65, 6.9, L2, L2 + 3.5); wx(6.9, 8.85, -3.7, L2, L2 + 3.5)
-  // plafon VIP (slab atap visualnya noCollide): collider ini khusus supaya
-  // camera collision menahan kamera di bawah atap, bukan menembusnya saat
-  // pitch tinggi. Rentang y-nya jauh di atas kepala pemain lantai 2, jadi
-  // tidak menghalangi jalan.
-  box2(0.4, 9.4, -6.4, 3.3, L2 + 3.55, L2 + 3.89)
-  // dinding belakang rooftop pergola + railing balkon/rooftop
-  wx(-6.7, 0.9, -5.9, L2, L2 + 3.1)
-  wz(-6.3, 6.3, -9.05, L2, L2 + 1.05)
-  wx(-9.05, 9.05, 6.3, L2, L2 + 1.05)
-  wz(3.2, 5.46, 9.05, L2, L2 + 1.05)
-  // guard bukaan tangga dalam di lantai 2 (celah keluar di ujung utara)
-  wz(-2.39, 0.9, 7.45, L2, L2 + 1.0)
-  wx(7.45, 8.83, 0.9, L2, L2 + 1.0)
-  // furnitur VIP: biliar, DJ, sofa L, mini bar + rak, meja koktail, toilet
-  box2(2.25, 5.15, -1.32, 0.32, L2, L2 + 0.95)
-  box2(1.6, 3.6, -5.5, -3.95, L2, L2 + 1.3)
-  box2(1.12, 2.12, -0.22, 2.52, L2, L2 + 1.0)
-  box2(1.6, 4.12, 1.68, 2.68, L2, L2 + 1.0)
-  box2(1.12, 2.12, -3.42, -0.88, L2, L2 + 1.0)
-  box2(1.6, 3.92, -3.72, -2.78, L2, L2 + 1.0)
-  box2(6.22, 6.88, -1.52, 1.32, L2, L2 + 1.1)
-  box2(4.82, 6.78, -3.88, -3.38, L2, L2 + 2.5)
-  box2(4.12, 4.98, 1.42, 2.28, L2, L2 + 1.1)
-  box2(7.9, 8.65, -5.8, -5.0, L2, L2 + 0.9); box2(6.95, 7.8, -5.9, -5.32, L2, L2 + 0.95)
-  // sofa & meja rooftop pergola
-  box2(-7.45, -6.35, 0.5, 3.1, L2, L2 + 1.0); box2(-7.45, -6.35, -2.5, 0.1, L2, L2 + 1.0)
-  box2(-6.2, -5.9, -3.7, 5.5, L2, L2 + 0.3) // deretan stool outdoor bar (rendah)
-  box2(-6.25, -0.45, -5.05, -4.05, L2, L2 + 1.15)
+  wx(-1.2, HW, -7.1, L2, L2 + L2H)
+  wz(-7.1, 4.1, HW, L2, L2 + L2H)
+  wz(-7.1, 4.1, -1.2, L2, L2 + L2H)
+  wx(-1.2, 6.75, 4.1, L2, L2 + L2H); wx(8.45, HW, 4.1, L2, L2 + L2H)
+  // partisi WC VIP (celah pintu di sisi barat z -5,55..-4,7)
+  wz(-7.1, -5.55, 8.3, L2, L2 + 4.7); wx(8.3, HW, -4.7, L2, L2 + 4.7)
+  // plafon VIP: collider khusus camera collision supaya kamera tidak
+  // menembus atap saat pitch tinggi; jauh di atas kepala pemain.
+  box2(-1.6, HW + 0.4, -7.5, 4.5, L2 + L2H, L2 + L2H + 0.34)
+  // dinding belakang pergola + railing balkon/rooftop
+  wx(-10.2, -1.4, -6.95, L2, L2 + 4.2)
+  wz(-7.25, 7.25, -10.2, L2, L2 + 1.05)
+  wx(-10.2, 10.2, 7.25, L2, L2 + 1.05)
+  wz(4.1, 6.15, 10.2, L2, L2 + 1.05)
+  // guard bukaan tangga dalam (celah keluar landing di utara)
+  wz(-2.77, 0.8, 8.85, L2, L2 + 1.0)
+  wx(8.85, HW, 0.8, L2, L2 + 1.0)
 
-  // tangga luar: sisi-sisi jalur, guard bordes tengah & landing atas
-  wz(1.95, 5.35, 11.66, 0, 2.7)          // sisi timur jalur bawah
-  wz(1.95, 5.35, 10.54, 0, 2.7)          // pemisah dua jalur (bawah)
-  wz(1.95, 5.5, 9.42, 1.9, 5.5)          // sisi barat jalur atas
-  wz(1.95, 5.5, 10.54, 1.9, 5.5)         // pemisah dua jalur (atas)
-  wx(9.42, 11.66, 0.75, 2.2, 3.3)        // guard utara bordes tengah
-  wz(0.75, 1.95, 9.42, 2.2, 3.3); wz(0.75, 1.95, 11.66, 2.2, 3.3)
-  wx(9.05, 10.56, 6.36, L2, L2 + 1.05)   // guard selatan landing atas
-  wz(5.6, 6.36, 10.56, L2, L2 + 1.05)    // guard timur landing atas
-  // mobil parkir + planter depan
-  box2(-0.15, 2.55, 10.25, 12.35, 0, 1.5); box2(5.65, 8.35, 10.25, 12.35, 0, 1.5)
-  box2(4.0, 8.6, 6.75, 7.45, 0, 0.75)
+  // furnitur terdaftar (sofa/kursi/stool/meja/panggung/dll) jadi collider
+  // setinggi ~1 satuan model dari lantainya; pemain duduk melewati fisika
+  // ini lewat state duduk, berdiri lagi di titik keluar di luar kotak.
+  furniture.forEach((f) => box2(f.x1, f.x2, f.z1, f.z2, f.yBase, f.yBase + 1.05))
+
+  // tangga luar: sisi jalur, guard bordes & landing atas
+  wz(2.4, 7.0, 13.09, 0, 3.2)
+  wz(2.4, 7.0, 11.94, 0, 3.2)
+  wz(2.4, 6.6, 10.79, 2.6, L2 + 1.0) // berhenti di tepi landing: celah masuk dari balkon
+  wz(2.4, 7.0, 11.94, 2.6, L2 + 1.0)
+  wx(10.79, 13.09, 1.2, MID_Y - 0.2, MID_Y + 1.05)
+  wz(1.2, 2.4, 10.79, MID_Y - 0.2, MID_Y + 1.05)
+  wz(1.2, 2.4, 13.09, MID_Y - 0.2, MID_Y + 1.05)
+  wx(10.2, 12.06, 7.61, L2, L2 + 1.05)
+  wz(7.04, 7.61, 12.06, L2, L2 + 1.05)
+  // planter depan
+  box2(2.6, 7.8, 7.75, 8.35, 0, 0.75)
 
   // ---- lantai pijak ----
   const floorMat = new THREE.MeshBasicMaterial({ visible: false })
@@ -1078,40 +1131,34 @@ function addHavenCollision(root) {
     m.userData.walkFloor = true
     root.add(m)
   }
-  // tapak plot: teras barat, trotoar depan, parkir, pad tangga, belakang bar
-  floor(-17.4, 14.2, -8.4, 14.2, 0.14)
-  // lantai 1
-  floor(-8.95, 8.95, -6.2, 6.2, 0.14)
-  // dek lantai 2 (balkon + rooftop + lantai VIP), bukaan tangga dikecualikan
-  floor(-9.05, 7.45, -6.3, 6.3, L2 + 0.045)
-  floor(7.45, 9.05, 0.9, 6.3, L2 + 0.045)
-  floor(7.45, 9.05, -6.3, -3.3, L2 + 0.045)
-  floor(7.45, 8.83, -3.3, -2.39, L2 + 0.045) // landing atas tangga dalam
-  // anak tangga dalam (22 pijakan, naik ke utara)
-  const rH = (4.4525 - 0.12) / 23
-  for (let i = 0; i < 22; i++) {
-    const tz = 3.55 - 0.27 * (i + 0.5)
-    floor(7.55, 8.75, tz - 0.16, tz + 0.16, 0.12 + rH * (i + 1))
+  floor(-20.5, 15.5, -10, 17.5, 0.14)          // tapak plot/teras/trotoar/parkir
+  floor(-HW, HW, -HD, HD, 0.14)                // lantai 1
+  floor(-10.2, 8.85, -7.25, 7.25, L2 + 0.045)  // dek barat + VIP
+  floor(8.85, 10.2, 0.8, 7.25, L2 + 0.045)     // dek timur selatan bukaan
+  floor(8.85, 10.2, -7.25, -3.67, L2 + 0.045)  // dek timur utara bukaan
+  floor(8.85, 10.2, -3.67, -2.77, L2 + 0.045)  // landing tangga dalam
+  // anak tangga dalam (31 pijakan naik ke utara)
+  const rH = (L2 + 0.045 - 0.12) / 32
+  for (let i = 0; i < 31; i++) {
+    const tz = 5.6 - 0.27 * (i + 0.5)
+    floor(8.9, 10.2, tz - 0.16, tz + 0.16, 0.12 + rH * (i + 1))
   }
-  // anak tangga luar: jalur bawah (naik ke utara), bordes, jalur atas, landing
-  const RISER = (L2 - 0.14) / 27
-  for (let i = 0; i < 12; i++) {
-    const tz = 1.95 + 0.27 * (12 - i - 0.5)
-    floor(10.57, 11.69, tz - 0.16, tz + 0.16, 0.14 + RISER * (i + 1))
+  // anak tangga luar: jalur bawah, bordes, jalur atas, landing atas
+  const RISER = (L2 - 0.14) / 36
+  for (let i = 0; i < 17; i++) {
+    const tz = 2.4 + 0.27 * (17 - i - 0.5)
+    floor(11.97, 13.09, tz - 0.16, tz + 0.16, 0.14 + RISER * (i + 1))
   }
-  floor(9.39, 11.69, 0.72, 1.98, 0.14 + 13 * RISER)
-  for (let i = 0; i < 13; i++) {
-    const tz = 1.95 + 0.27 * (i + 0.5)
-    floor(9.39, 10.51, tz - 0.16, tz + 0.16, 0.14 + RISER * (14 + i))
+  floor(10.79, 13.09, 1.17, 2.43, 0.14 + 18 * RISER)
+  for (let i = 0; i < 17; i++) {
+    const tz = 2.4 + 0.27 * (i + 0.5)
+    floor(10.79, 11.91, tz - 0.16, tz + 0.16, 0.14 + RISER * (19 + i))
   }
-  floor(9.0, 10.6, 5.42, 6.42, L2 + 0.045)
+  floor(10.2, 12.1, 6.7, 7.65, L2 + 0.045)
 }
 
-// Pasang bar ke scene peta LPM (setelah addLpmHouses). Hanya kotak
-// fasilitas TPX_Buildings_F12 yang disembunyikan + ditandai replaced
-// (visual & collider-nya hilang); tidak ada rumah warga yang disembunyikan.
-// Return daftar nomor rumah yang diganti (selalu kosong di peta baru),
-// dicatat juga di scene.userData.havenReplaced.
+// Pasang bar ke scene peta LPM. Hanya kotak fasilitas TPX_Buildings_F12
+// yang disembunyikan + ditandai replaced; nol rumah warga hilang.
 export function addHavenBar(scene) {
   if (!scene || scene.userData.havenBar) return scene?.userData.havenReplaced || []
   const { x: PX, y: PY, base: BASE } = HAVEN_PLOT
@@ -1123,15 +1170,11 @@ export function addHavenBar(scene) {
     facility.traverse((o) => { if (o.isMesh) o.userData.replaced = true })
     scene.userData.havenReplacedFacility = 'TPX_Buildings_F12'
   }
-  const { root, doors } = buildHavenModel()
-  addHavenCollision(root)
+  const { root, doors, seats, furniture } = buildHavenModel()
+  addHavenCollision(root, furniture)
   root.traverse((o) => {
     if (o.isMesh && o.name !== 'HavenTabrak' && o.name !== 'HavenLantai') o.userData.noCollide = true
   })
-  // Grup luar: posisi plot + putar -90 derajat di sumbu z lokal (atas)
-  // supaya depan bangunan menghadap -x (barat, ke ujung jalan minor).
-  // Grup dalam: putar model Y-up ke frame lokal GLB Z-up (depan +z model
-  // jadi -y lokal, lalu grup luar memutarnya jadi -x).
   const wrap = new THREE.Group()
   wrap.name = 'TPX_Buildings_Haven'
   wrap.position.set(PX, PY, BASE)
@@ -1141,9 +1184,8 @@ export function addHavenBar(scene) {
   tilt.add(root)
   wrap.add(tilt)
   scene.add(wrap)
-  // pusat tiap pintu dalam koordinat dunia mode Jelajahi:
-  // model (mx, my, mz) -> lokal (PX - 1.25mz, PY - 1.25mx, BASE + 1.12my)
-  // -> dunia (lokalX, lokalZ, -lokalY)
+  // model (mx, my, mz) -> dunia (PX - 1.25mz, BASE + 1.12my, -(PY - 1.25mx))
+  const toWorld = (mx, my, mz) => [PX - mz * SX, BASE + my * SY, -(PY - mx * SX)]
   doors.forEach((d) => {
     const [mx, my, mz] = d.center
     d.leaf.userData.havenDoor = {
@@ -1152,24 +1194,37 @@ export function addHavenBar(scene) {
       closedZ: d.closedZ,
       slideX: d.slideX,
       slideZ: d.slideZ,
-      centerWorld: [PX - mz * SX, BASE + my * SY, -(PY - mx * SX)],
+      centerWorld: toWorld(mx, my, mz),
     }
   })
+  // Titik duduk dunia: posisi root karakter (animasi SitDown menaruh
+  // pinggul ~0,48 m di atas root), arah hadap, dan titik berdiri lagi.
+  scene.userData.havenSeats = seats.map((s) => {
+    const [x, floorY, z] = toWorld(s.x, s.y, s.z)
+    const [exitX, , exitZ] = toWorld(s.exitX, s.y, s.exitZ)
+    return {
+      id: s.id,
+      label: s.label,
+      type: s.type,
+      x,
+      y: floorY + s.seatH * SY - 0.48,
+      z,
+      floorY,
+      yaw: Math.atan2(-Math.cos(s.ry), Math.sin(s.ry)),
+      exitX,
+      exitZ,
+    }
+  })
+  scene.userData.havenFurniture = furniture
+  scene.userData.havenLayout = HAVEN_LAYOUT
   scene.userData.havenBar = true
   scene.userData.havenReplaced = replaced
-  // titik spawn mode Jelajahi: di parkir depan pintu utama (sisi barat
-  // bangunan), menghadap bar ke timur (yaw PI/2 = menghadap +X dunia)
-  scene.userData.havenSpawn = {
-    x: PX - 10.8 * SX,
-    y: BASE + 0.14 * SY,
-    z: -(PY - -4.35 * SX),
-    yaw: Math.PI / 2,
-  }
+  // spawn Jelajahi: parkir depan pintu utama (sisi barat), menghadap bar
+  const [spawnX, spawnY, spawnZ] = toWorld(-5.2, 0.14, 13.0)
+  scene.userData.havenSpawn = { x: spawnX, y: spawnY, z: spawnZ, yaw: Math.PI / 2 }
   return replaced
 }
 
-// Kumpulkan daun pintu dari scene mana pun (termasuk hasil clone TownWalk,
-// yang userData-nya ikut ter-clone sebagai data polos).
 export function collectHavenDoors(root) {
   const doors = []
   if (!root) return doors
@@ -1180,8 +1235,12 @@ export function collectHavenDoors(root) {
   return doors
 }
 
-// Buka pintu yang pemainnya dekat (radius buka 3.4 m, tutup lagi lewat 4.2 m),
-// geser daunnya halus ke samping. pos = posisi pemain dunia {x, y, z}.
+export function collectHavenSeats(root) {
+  return root?.userData?.havenSeats || []
+}
+
+// Buka pintu yang pemainnya dekat (radius buka 3,4 m, tutup lagi lewat
+// 4,2 m), geser daunnya halus ke samping. pos = posisi pemain dunia.
 export function updateHavenDoors(doors, pos, dt) {
   if (!doors?.length || !pos) return
   const step = Math.min(1, dt * 3.2)
