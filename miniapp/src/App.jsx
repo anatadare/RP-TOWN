@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import './App.css'
+import './landscape.css'
 import { initTelegram, getTelegramUser, openTelegramLink, hapticSelect, hapticSuccess } from './lib/telegram'
 import { ensureCitizen, getRoomsWithPresence, enterRoom, pollRooms, updateCitizenCharacter } from './lib/rooms'
 import { getHouseByOwner, getIslandName } from './lib/houses'
@@ -365,12 +366,11 @@ export default function App() {
     }
   }, [refreshRooms])
 
-  // Ambil petak rumah milik citizen tiap kali halaman Profil dibuka,
-  // biar kartu "Rumah" di situ nunjukkin data terbaru (misalnya abis nyewa
-  // dari Rumah Pulau). Layar Beranda gak nampilin kartu rumah lagi, jadi gak
-  // perlu ikut trigger fetch ini.
+  // Ambil petak rumah milik citizen tiap kali halaman Profil/Beranda dibuka,
+  // biar kartu "Rumah" di Profil dan panel INFO KARAKTER landscape di
+  // Beranda nunjukkin data terbaru (misalnya abis nyewa dari Rumah Pulau).
   useEffect(() => {
-    if (!citizen || screen !== 'profile') return
+    if (!citizen || (screen !== 'profile' && screen !== 'landing')) return
     let cancelled = false
 
     async function loadOwnedHouse() {
@@ -582,7 +582,30 @@ export default function App() {
       {error && <p className="state-message">{error}</p>}
 
       {!loading && !error && screen === 'landing' && (
-        <Landing citizen={citizen} phase={phase} />
+        <Landing
+          citizen={citizen}
+          phase={phase}
+          statusLabel={STATUS_LABELS[citizen?.status] || 'Single'}
+          residenceLabel={
+            houseLoading
+              ? 'Memuat data rumah...'
+              : ownedHouse
+                ? `${getIslandName(ownedHouse.map_key)} — Petak No. ${ownedHouse.plot_number}`
+                : 'Belum sewa rumah'
+          }
+          residenceSub={!houseLoading && !ownedHouse ? '(Sewa rumah di pulau 🏝️)' : null}
+          activeMap={activeMap}
+          onExplore={() => {
+            hapticSelect()
+            setScreen('walk')
+          }}
+          onOpenSettings={() => {
+            hapticSelect()
+            setShowFamily(false)
+            setShowSettings(true)
+            setScreen('profile')
+          }}
+        />
       )}
 
       {!loading && !error && screen === 'map' && islandPreview && (
@@ -778,6 +801,28 @@ export default function App() {
             <ProfileIcon active={screen === 'profile'} />
             <span>Profil</span>
           </button>
+          {/* Tombol lebar di bawah grid menu -- HANYA tampil di landscape
+              (class ls-only disembunyikan di portrait, lihat landscape.css).
+              Handler-nya handler asli yang sama dengan di Profil. */}
+          <button
+            className="ls-only ls-nav-wide"
+            type="button"
+            onClick={() => {
+              hapticSelect()
+              setShowSettings(false)
+              setShowFamily(true)
+              setScreen('profile')
+            }}
+          >
+            <FamilyIcon />
+            <span>Keluarga</span>
+          </button>
+          {perumahanRoom && (
+            <button className="ls-only ls-nav-wide" type="button" onClick={handleGoRentHouse}>
+              <HouseIcon />
+              <span>Sewa Rumah</span>
+            </button>
+          )}
         </nav>
       )}
 

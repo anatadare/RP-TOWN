@@ -1,0 +1,512 @@
+/* ============================================
+   MENU LANDSCAPE — cabang layout terpisah.
+   Aturan keras: PORTRAIT TIDAK DIUBAH. Semua aturan layout di file ini
+   ada di dalam @media (orientation: landscape) sehingga hanya aktif saat
+   lebar > tinggi. Satu-satunya aturan di luar media query adalah
+   menyembunyikan elemen baru .ls-only (elemen yang memang tidak ada di
+   portrait), jadi tampilan portrait persis seperti sebelumnya.
+   Deteksi orientasi murni CSS: HP diputar -> layout berganti tanpa
+   reload, state React (halaman aktif, dsb) tidak hilang.
+   ============================================ */
+
+.ls-only {
+  display: none !important;
+}
+
+@media (orientation: landscape) {
+  /* ---------- Navigasi: grid 2x2 tile kotak kecil di kiri ---------- */
+  .bottom-nav {
+    left: 14px;
+    right: auto;
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    display: grid;
+    grid-template-columns: repeat(2, 68px);
+    gap: 10px;
+    padding: 0;
+    background: none;
+    backdrop-filter: none;
+  }
+
+  .bottom-nav-item {
+    width: 68px;
+    height: 68px;
+    min-width: 0;
+    padding: 8px 4px;
+    gap: 5px;
+    justify-content: center;
+    border-radius: 16px;
+    border: 1px solid rgba(234, 246, 255, 0.16);
+    background: rgba(13, 22, 42, 0.55);
+    backdrop-filter: blur(6px);
+    opacity: 0.85;
+    font-family: var(--font-body);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--paper);
+  }
+
+  .bottom-nav-item svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .bottom-nav-item.is-active {
+    opacity: 1;
+    background: rgba(34, 228, 255, 0.14);
+    border-color: var(--lantern);
+    color: var(--lantern-soft);
+    box-shadow: 0 0 16px rgba(34, 228, 255, 0.45), inset 0 0 12px rgba(34, 228, 255, 0.18);
+  }
+
+  /* Tombol lebar Keluarga / Sewa Rumah di bawah grid */
+  .ls-nav-wide {
+    display: flex !important;
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 9px;
+    height: 38px;
+    padding: 0 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(234, 246, 255, 0.16);
+    background: rgba(13, 22, 42, 0.55);
+    backdrop-filter: blur(6px);
+    color: var(--paper);
+    font-family: var(--font-body);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .ls-nav-wide svg {
+    width: 18px;
+    height: 18px;
+    color: var(--lantern-soft);
+    flex-shrink: 0;
+  }
+
+  /* ---------- Beranda ---------- */
+  .landing {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  /* Latar siluet kota malam + string lights, murni CSS/SVG ringan */
+  .landing::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(2px 2px at 12% 62%, #ffd9a0, transparent 70%),
+      radial-gradient(2px 2px at 22% 58%, #ffb86b, transparent 70%),
+      radial-gradient(2px 2px at 34% 64%, #ffd9a0, transparent 70%),
+      radial-gradient(2px 2px at 68% 60%, #ffd9a0, transparent 70%),
+      radial-gradient(2px 2px at 80% 64%, #ffb86b, transparent 70%),
+      radial-gradient(2px 2px at 92% 58%, #ffd9a0, transparent 70%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 260' preserveAspectRatio='none'%3E%3Cpath fill='%230a1428' d='M0 260V170h70v-30h46v40h58V120h58v60h46V95h84v85h96V150h46v40h70V105h46v75h52V140h70v40h46V90h46v90h84V130h96v60h96V110h84v150z'/%3E%3Cg fill='%23ffd9a0'%3E%3Crect x='30' y='200' width='5' height='7'/%3E%3Crect x='95' y='165' width='5' height='7'/%3E%3Crect x='210' y='150' width='5' height='7'/%3E%3Crect x='300' y='130' width='5' height='7'/%3E%3Crect x='400' y='215' width='5' height='7'/%3E%3Crect x='520' y='180' width='5' height='7'/%3E%3Crect x='640' y='140' width='5' height='7'/%3E%3Crect x='740' y='205' width='5' height='7'/%3E%3Crect x='840' y='160' width='5' height='7'/%3E%3Crect x='960' y='125' width='5' height='7'/%3E%3Crect x='1060' y='170' width='5' height='7'/%3E%3Crect x='1140' y='150' width='5' height='7'/%3E%3C/g%3E%3Cg fill='%239cf3ff'%3E%3Crect x='150' y='215' width='5' height='7'/%3E%3Crect x='460' y='160' width='5' height='7'/%3E%3Crect x='700' y='170' width='5' height='7'/%3E%3Crect x='900' y='200' width='5' height='7'/%3E%3C/g%3E%3C/svg%3E")
+        bottom / 100% 46% no-repeat,
+      radial-gradient(circle at 50% 32%, rgba(34, 228, 255, 0.14), transparent 58%),
+      linear-gradient(180deg, #0b1220 0%, #101a33 55%, #1c1038 100%);
+    pointer-events: none;
+  }
+
+  .landing-topbar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 6;
+    height: 56px;
+    padding: 8px 16px;
+    gap: 14px;
+    background: rgba(7, 11, 22, 0.72);
+    border-bottom: 1px solid rgba(234, 246, 255, 0.1);
+    backdrop-filter: blur(8px);
+  }
+
+  .landing-logo {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+
+  /* Sapaan portrait diganti judul + chip pemain di landscape */
+  .landing-topbar-text {
+    display: none;
+  }
+
+  .ls-topbar-title {
+    display: block !important;
+  }
+
+  .ls-topbar-name {
+    margin: 0;
+    font-family: var(--font-body);
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--paper);
+    line-height: 1.15;
+  }
+
+  .ls-topbar-phase {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--ink-soft);
+    opacity: 0.8;
+  }
+
+  .ls-player-chip {
+    display: flex !important;
+    align-items: center;
+    gap: 9px;
+    margin-left: 18px;
+    padding: 5px 14px 5px 6px;
+    border-radius: 12px;
+    border: 1px solid rgba(234, 246, 255, 0.16);
+    background: rgba(234, 246, 255, 0.06);
+    min-width: 0;
+  }
+
+  .ls-player-avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--moss);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--paper);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .ls-player-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .ls-player-chip-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .ls-player-chip-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--paper);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 38vw;
+  }
+
+  .ls-player-chip-online {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-soft);
+  }
+
+  .ls-topbar-gear {
+    display: flex !important;
+    margin-left: auto;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--ink-soft);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  /* Panggung karakter di tengah, di antara grid menu dan panel info */
+  .landing-hero {
+    position: absolute;
+    top: 56px;
+    bottom: 0;
+    left: 176px;
+    right: 272px;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: none;
+    overflow: visible;
+  }
+
+  .landing-hero-hint {
+    bottom: 10px;
+    z-index: 3;
+  }
+
+  /* Podium bercahaya cyan di bawah karakter */
+  .ls-podium {
+    display: block !important;
+    position: absolute;
+    left: 50%;
+    bottom: 34px;
+    transform: translateX(-50%);
+    width: min(340px, 82%);
+    height: 54px;
+    border-radius: 50%;
+    background:
+      radial-gradient(ellipse at center, rgba(34, 228, 255, 0.28) 0%, rgba(34, 228, 255, 0.1) 55%, transparent 72%);
+    border: 2px solid rgba(34, 228, 255, 0.75);
+    box-shadow:
+      0 0 22px rgba(34, 228, 255, 0.55),
+      inset 0 0 18px rgba(34, 228, 255, 0.35),
+      0 14px 0 -6px rgba(10, 20, 40, 0.9),
+      0 16px 0 -6px rgba(34, 228, 255, 0.5);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .landing-hero-canvas {
+    position: relative;
+    z-index: 2;
+  }
+
+  /* Panel INFO KARAKTER di kanan */
+  .ls-info-panel {
+    display: block !important;
+    position: absolute;
+    top: 70px;
+    right: 16px;
+    z-index: 6;
+    width: 240px;
+    max-height: calc(100vh - 86px);
+    overflow-y: auto;
+    padding: 16px;
+    border-radius: 18px;
+    border: 1px solid rgba(234, 246, 255, 0.16);
+    background: rgba(13, 22, 42, 0.72);
+    backdrop-filter: blur(10px);
+  }
+
+  .ls-info-title {
+    margin: 0 0 12px;
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--paper);
+  }
+
+  .ls-info-row {
+    margin-bottom: 10px;
+  }
+
+  .ls-info-label {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-soft);
+    opacity: 0.7;
+  }
+
+  .ls-info-value {
+    margin: 1px 0 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--paper);
+    word-break: break-word;
+  }
+
+  .ls-info-sub {
+    margin: 1px 0 0;
+    font-size: 11px;
+    color: var(--ink-soft);
+    opacity: 0.8;
+  }
+
+  .ls-info-map {
+    position: relative;
+    height: 74px;
+    margin: 12px 0;
+    border-radius: 12px;
+    overflow: hidden;
+    background: linear-gradient(135deg, #0e2a4a, #123a5e 55%, #0b1220);
+    border: 1px solid rgba(234, 246, 255, 0.14);
+  }
+
+  .ls-info-map img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.85;
+  }
+
+  .ls-info-map-label {
+    position: absolute;
+    left: 10px;
+    bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-soft);
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  }
+
+  .ls-info-map-label strong {
+    font-family: var(--font-body);
+    font-size: 13px;
+    color: var(--paper);
+  }
+
+  .ls-info-cta {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    padding: 13px 10px;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(90deg, var(--lantern), #4db8ff);
+    color: #04121c;
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    box-shadow: 0 0 18px rgba(34, 228, 255, 0.45);
+  }
+
+  /* ---------- Peta ---------- */
+  .town-overlay-top {
+    left: 176px;
+    right: 0;
+    max-width: none;
+    margin: 0;
+    padding: 12px 16px 0;
+  }
+
+  .town-header {
+    flex-wrap: nowrap;
+  }
+
+  .building-search {
+    max-width: 420px;
+  }
+
+  /* ---------- Market ---------- */
+  .market-page {
+    max-width: none;
+    margin: 0;
+    padding: 18px 20px 20px 196px;
+  }
+
+  .market-page-header {
+    text-align: left;
+  }
+
+  .market-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px;
+  }
+
+  .market-hint {
+    text-align: left;
+  }
+
+  /* ---------- Profil: dua kolom ---------- */
+  .profile-page {
+    max-width: none;
+    margin: 0;
+    padding: 18px 20px 20px 196px;
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    column-gap: 22px;
+    align-content: start;
+  }
+
+  .profile-page-header {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    margin-bottom: 12px;
+  }
+
+  .profile-identity {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .profile-actions {
+    grid-column: 1;
+    grid-row: 3;
+  }
+
+  .profile-toast,
+  .profile-settings-empty {
+    grid-column: 1 / -1;
+  }
+
+  .profile-section {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .profile-info-card {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  /* Layar pendek (HP landscape kecil): tile & panel dipadatkan */
+  @media (max-height: 420px) {
+    .bottom-nav {
+      grid-template-columns: repeat(2, 60px);
+      gap: 8px;
+    }
+
+    .bottom-nav-item {
+      width: 60px;
+      height: 60px;
+    }
+
+    .ls-nav-wide {
+      height: 34px;
+    }
+
+    .landing-hero {
+      left: 160px;
+      right: 252px;
+    }
+
+    .ls-info-panel {
+      width: 222px;
+      top: 64px;
+      padding: 12px 14px;
+    }
+
+    .ls-info-map {
+      height: 56px;
+    }
+
+    .town-overlay-top {
+      left: 160px;
+    }
+
+    .market-page,
+    .profile-page {
+      padding-left: 176px;
+    }
+  }
+}
