@@ -41,6 +41,37 @@ function distToWalls(b, x, z) {
   return best
 }
 
+// Titik teleport "di depan bangunan" buat hasil pencarian (search bar):
+// coba titik-titik di sekeliling kotak bangunan (tengah tiap sisi, lalu
+// sudut-sudutnya) sejauh `gap` meter dari dinding, pilih yang pertama
+// punya tanah (groundY(x, z) != null) dan tidak masuk kotak bangunan lain
+// di `others`. Menghadap ke tengah bangunan. Return { x, y, z, yaw } atau
+// null kalau semua kandidat gagal (mis. bangunan dikelilingi air).
+export function teleportSpotForBuilding(b, groundY, others = [], gap = 2.8) {
+  const cx = (b.minX + b.maxX) / 2
+  const cz = (b.minZ + b.maxZ) / 2
+  const candidates = [
+    [cx, b.minZ - gap],
+    [cx, b.maxZ + gap],
+    [b.minX - gap, cz],
+    [b.maxX + gap, cz],
+    [b.minX - gap, b.minZ - gap],
+    [b.maxX + gap, b.minZ - gap],
+    [b.minX - gap, b.maxZ + gap],
+    [b.maxX + gap, b.maxZ + gap],
+  ]
+  for (const [x, z] of candidates) {
+    const insideOther = others.some(
+      (o) => o !== b && x > o.minX - 0.6 && x < o.maxX + 0.6 && z > o.minZ - 0.6 && z < o.maxZ + 0.6
+    )
+    if (insideOther) continue
+    const y = groundY(x, z)
+    if (y === null || y === undefined || !Number.isFinite(y)) continue
+    return { x, y, z, yaw: Math.atan2(cx - x, cz - z) }
+  }
+  return null
+}
+
 // Bangunan terdekat yang masih dalam jangkauan, atau null. `y` dipakai buat
 // ngebuang bangunan yang jauh beda ketinggian (mis. lagi di dermaga bawah).
 export function nearestVisitBuilding(buildings, x, y, z, range = ENTER_RANGE) {

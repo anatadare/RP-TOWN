@@ -7,7 +7,9 @@ import { WalkBillboard } from './Billboard3D'
 import { buildWalkWorld, ROAD_LIFT } from '../lib/walkWorld'
 import { createPlayer, stepPlayer, PLAYER } from '../lib/walkController'
 import { buildInteriorWorld, HOUSE } from '../lib/houseInterior'
-import { makeVisitBuilding, nearestVisitBuilding } from '../lib/houseVisit'
+import { makeVisitBuilding, nearestVisitBuilding, teleportSpotForBuilding } from '../lib/houseVisit'
+import BuildingSearch from './BuildingSearch'
+import { HAVEN_BUILDING_KEY, havenDirectoryEntry } from '../lib/buildings'
 import HouseInterior, { InteriorWatcher } from './HouseInterior'
 import HouseInteriorPantai, { PantaiInteriorWatcher } from './HouseInteriorPantai'
 import { buildPantaiInteriorWorld, makeInteriorCam, PW, PD, BALKON_D } from '../lib/houseInteriorPantai'
@@ -32,6 +34,7 @@ import { addPantaiHouses, pantaiBackdropTransform } from '../lib/pantaiHouses'
 import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
+import { addHavenBar, collectHavenDoors, updateHavenDoors } from '../lib/havenBar'
 import {
   lockTelegramSwipe,
   unlockTelegramSwipe,
@@ -394,6 +397,9 @@ function prepareWalkScene(scene, waterDrop = 0, interiorPlan = null, landExpand 
     // dipakai menilai tanah saat penempatan (lihat addLpmHouses). landExpand
     // = perluasan daratan ke laut (lihat maps.js).
     addLpmHouses(root, waterDrop, landExpand, cell)
+    // Bar THE HAVEN di distrik TERLARANG (lib/havenBar.js): menggantikan
+    // kotak fasilitas F12 saja, pintu-pintunya geser membuka saat didekati.
+    addHavenBar(root)
     root.updateMatrixWorld(true)
   }
 
@@ -1197,7 +1203,17 @@ function MapVisuals({ cached, clip }) {
   )
 }
 
-function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, doorRt, onNearDoor }) {
+// Pintu geser bar THE HAVEN: membuka saat pemain mendekat, menutup saat jauh.
+function HavenDoorAnimator({ root, selfRef }) {
+  const doors = useMemo(() => collectHavenDoors(root), [root])
+  useFrame((_, dt) => {
+    const me = selfRef.current
+    if (me && doors.length) updateHavenDoors(doors, me, Math.min(dt, 0.05))
+  })
+  return null
+}
+
+function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, doorRt, onNearDoor, teleportRequest, onTeleportDone, onDirectory }) {
   const { scene } = useGLTF(modelUrl)
   const cached = useMemo(() => getWalkCache(scene, modelUrl), [scene, modelUrl])
   const { built, world } = cached
@@ -1206,7 +1222,51 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
     () => (enterableNumbers ? built.data.visit.filter((b) => enterableNumbers.includes(b.number)) : built.data.visit),
     [built, enterableNumbers]
   )
-  const spawn = useMemo(() => spawnOverride || world.findSpawn(), [world, spawnOverride])
+  // Daftar bangunan buat search bar teleport (peta LPM): rumah bernomor dari
+  // data visit + bar THE HAVEN. Dilaporkan ke TownWalk buat ditampilkan di HUD.
+  useEffect(() => {
+    if (!onDirectory) return
+    const entries = built.data.visit
+      .filter((b) => b.number > 0)
+      .map((b) => ({
+        buildingKey: b.key,
+        number: b.number,
+        name: `Rumah No. ${b.number}`,
+        emoji: '🏠',
+        population: 0,
+        isClaimed: false,
+        sub: 'Rumah LPM',
+        room: null,
+      }))
+      .sort((a, b) => a.number - b.number)
+    if (built.root.userData.havenSpawn) entries.unshift(havenDirectoryEntry())
+    onDirectory(entries)
+  }, [built, onDirectory])
+
+  // Teleport dari search bar: pemain dipindah ke depan bangunan yang dipilih
+  // (bar = titik spawn parkirnya; rumah = titik di sisi kotak rumah yang
+  // punya tanah). Spot disimpan di state lokal scene ini -- pas masuk rumah
+  // scene ini ke-unmount, jadi keluar rumah tetap balik ke returnSpot.
+  const [teleportSpot, setTeleportSpot] = useState(null)
+  useEffect(() => {
+    if (!teleportRequest) return
+    let spot = null
+    if (teleportRequest.buildingKey === HAVEN_BUILDING_KEY) {
+      spot = built.root.userData.havenSpawn || null
+    } else {
+      const b = built.data.visit.find((v) => v.key === teleportRequest.buildingKey)
+      if (b) spot = teleportSpotForBuilding(b, (x, z) => world.groundY(x, z, Infinity), built.data.visit)
+    }
+    if (spot) setTeleportSpot({ ...spot, nonce: teleportRequest.nonce })
+    if (onTeleportDone) onTeleportDone(teleportRequest.nonce)
+  }, [teleportRequest, built, world, onTeleportDone])
+
+  // Peta LPM: mulai di depan bar THE HAVEN (TERLARANG) biar langsung bisa
+  // dicoba; keluar rumah tetap balik ke titik keluar (spawnOverride).
+  const spawn = useMemo(
+    () => teleportSpot || spawnOverride || built.root.userData.havenSpawn || world.findSpawn(),
+    [world, spawnOverride, built, teleportSpot]
+  )
   const span = mapSpan(world)
 
   return (
@@ -1230,6 +1290,7 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
       {built.data.doors.length > 0 && (
         <DoorSystem doors={built.data.doors} root={built.root} world={world} selfRef={selfRef} doorRt={doorRt} onNear={onNearDoor} />
       )}
+      <HavenDoorAnimator root={built.root} selfRef={selfRef} />
     </>
   )
 }
@@ -1594,6 +1655,20 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
   const interiorOpen = !!interior && (interiorPlan === 'pantai' || interiorPlan === 'lpm')
   const [nearHouse, setNearHouse] = useState(null) // { key, number } | null
   const [returnSpot, setReturnSpot] = useState(null) // posisi di luar pas mau masuk -> tempat muncul lagi pas keluar
+  // Search bar teleport khusus peta LPM: daftar bangunan dilaporkan WalkScene,
+  // pilihan user dikirim balik sebagai teleportRequest.
+  const [lpmDirectory, setLpmDirectory] = useState([])
+  const [teleportRequest, setTeleportRequest] = useState(null)
+  const handleDirectory = useCallback((entries) => {
+    setLpmDirectory((prev) =>
+      prev.length === entries.length && prev.every((e, i) => e.buildingKey === entries[i].buildingKey)
+        ? prev
+        : entries
+    )
+  }, [])
+  const handleTeleportDone = useCallback((nonce) => {
+    setTeleportRequest((cur) => (cur && cur.nonce === nonce ? null : cur))
+  }, [])
   const [interiorInfo, setInteriorInfo] = useState({ room: null, emoji: null, atDoor: false, door: null })
   // status pintu kamar yang lagi dibuka (id pintu -> true); direset tiap masuk rumah
   const doorsRef = useRef({})
@@ -2049,6 +2124,9 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
               spawnOverride={returnSpot}
               doorRt={doorRt}
               onNearDoor={setNearDoor}
+              teleportRequest={mapKey === 'lpm' ? teleportRequest : null}
+              onTeleportDone={handleTeleportDone}
+              onDirectory={mapKey === 'lpm' ? handleDirectory : null}
             />
           )}
         </Suspense>
@@ -2153,6 +2231,24 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
           </div>
         )}
       </div>
+
+      {/* Search bar teleport peta LPM -- posisi & gaya sama seperti search
+          bar di tampilan peta (di bawah tab peta): memanjang di tengah atas,
+          di bawah topbar. Pilih hasil = pemain teleport ke depan bangunan. */}
+      {mapKey === 'lpm' && !interior && !rpCam && (
+        <div className="walk-building-search">
+          <BuildingSearch
+            buildings={lpmDirectory}
+            mapName="LPM"
+            topLabel="Teleport ke bangunan"
+            showPopulation={false}
+            onSelectBuilding={(entry) => {
+              hapticSelect()
+              setTeleportRequest({ buildingKey: entry.buildingKey, nonce: Date.now() })
+            }}
+          />
+        </div>
+      )}
 
       <div className="walk-side">
         <button

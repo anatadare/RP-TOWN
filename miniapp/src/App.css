@@ -2070,6 +2070,22 @@ body {
   white-space: nowrap;
 }
 
+/* Search bar teleport di mode Jelajahi peta LPM -- posisi & gaya sama
+   seperti search bar tampilan peta (di bawah tab peta): memanjang di
+   tengah atas, lebar maks 480px seperti .town-overlay-top. */
+.walk-building-search {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(480px, calc(100% - 24px));
+  z-index: 6;
+}
+
+.walk-building-search .building-search {
+  margin-top: 0;
+}
+
 .walk-side {
   position: absolute;
   right: 20px;

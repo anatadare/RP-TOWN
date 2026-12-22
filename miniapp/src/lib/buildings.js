@@ -3,6 +3,24 @@
 // fitur search bangunan di App.jsx tanpa duplikasi string.
 export const BUILDING_PREFIX = 'TPX_Buildings_'
 
+// Bar THE HAVEN di distrik TERLARANG peta LPM: grupnya bernama
+// TPX_Buildings_Haven (tanpa nomor, lihat lib/havenBar.js), jadi entry
+// search-nya dibuat khusus di sini supaya bisa dicari pakai nama.
+export const HAVEN_BUILDING_KEY = 'TPX_Buildings_Haven'
+
+export function havenDirectoryEntry() {
+  return {
+    buildingKey: HAVEN_BUILDING_KEY,
+    number: 0,
+    name: 'THE HAVEN Bar & Lounge',
+    emoji: '🍸',
+    population: 0,
+    isClaimed: false,
+    sub: 'Bar · TERLARANG',
+    room: null,
+  }
+}
+
 // Ambil nomor urut bangunan dari nama node, contoh: "TPX_Buildings_12" -> 12.
 // Dipakai buat urutan default (kalau population sama) & label placeholder.
 export function buildingNumber(buildingKey) {
@@ -20,7 +38,11 @@ export function placeholderBuildingLabel(buildingKey) {
 // Gabungin daftar nomor node bangunan (hasil scan model 3D) dengan daftar
 // room yang sudah ke-assign, jadi satu daftar "bangunan" yang seragam buat
 // ditampilin di search bar — baik yang sudah punya room maupun yang belum.
-export function buildBuildingDirectory(buildingKeys, roomsOnMap) {
+// `opts.houseLabel(number)` / `opts.houseSub` (opsional): label & sub-label
+// buat bangunan bernomor yang belum punya room. Dipakai peta LPM supaya
+// rumahnya tampil sebagai "Rumah No. N" (bukan "Bangunan N") dan bisa
+// dicari pakai nomor rumahnya.
+export function buildBuildingDirectory(buildingKeys, roomsOnMap, opts = {}) {
   const roomByKey = {}
   roomsOnMap.forEach((r) => {
     if (r.building_key) roomByKey[r.building_key] = r
@@ -28,6 +50,7 @@ export function buildBuildingDirectory(buildingKeys, roomsOnMap) {
 
   return buildingKeys
     .map((key) => {
+      if (key === HAVEN_BUILDING_KEY) return havenDirectoryEntry()
       const room = roomByKey[key]
       if (room) {
         return {
@@ -37,16 +60,19 @@ export function buildBuildingDirectory(buildingKeys, roomsOnMap) {
           emoji: room.emoji || '📍',
           population: room.occupantCount || 0,
           isClaimed: true,
+          sub: null,
           room,
         }
       }
+      const number = buildingNumber(key)
       return {
         buildingKey: key,
-        number: buildingNumber(key),
-        name: placeholderBuildingLabel(key),
-        emoji: '🏚️',
+        number,
+        name: opts.houseLabel ? opts.houseLabel(number) : placeholderBuildingLabel(key),
+        emoji: opts.houseEmoji || '🏚️',
         population: 0,
         isClaimed: false,
+        sub: opts.houseSub || null,
         room: null,
       }
     })

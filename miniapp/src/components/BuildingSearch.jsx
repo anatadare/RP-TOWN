@@ -15,7 +15,7 @@ function SearchIcon() {
 // - Diketik -> nyari SEMUA bangunan di peta itu (termasuk yang belum
 //   disewa/dinamain, ditampilin sebagai "Bangunan N").
 // `buildings` sudah harus berupa daftar 1 peta aja (lihat buildBuildingDirectory).
-export default function BuildingSearch({ buildings, mapName, onSelectBuilding }) {
+export default function BuildingSearch({ buildings, mapName, onSelectBuilding, topLabel = 'Populasi terbanyak', showPopulation = true }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const wrapRef = useRef(null)
@@ -83,7 +83,7 @@ export default function BuildingSearch({ buildings, mapName, onSelectBuilding })
       {open && (
         <div className="building-search-panel">
           <div className="building-search-panel-header">
-            <span>{isSearching ? `Hasil untuk "${query.trim()}"` : 'Populasi terbanyak'}</span>
+            <span>{isSearching ? `Hasil untuk "${query.trim()}"` : topLabel}</span>
             <span className="building-search-count">{buildings.length} bangunan</span>
           </div>
 
@@ -102,12 +102,14 @@ export default function BuildingSearch({ buildings, mapName, onSelectBuilding })
                   <span className="building-search-info">
                     <span className="building-search-name">{entry.name}</span>
                     <span className="building-search-sub">
-                      {entry.isClaimed ? 'Sudah disewa' : 'Belum disewa'}
+                      {entry.sub || (entry.isClaimed ? 'Sudah disewa' : 'Belum disewa')}
                     </span>
                   </span>
-                  <span className="building-search-pop" title="Jumlah warga di bangunan ini">
-                    👥 {entry.population}
-                  </span>
+                  {showPopulation && (
+                    <span className="building-search-pop" title="Jumlah warga di bangunan ini">
+                      👥 {entry.population}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}

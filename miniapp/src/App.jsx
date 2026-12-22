@@ -252,7 +252,17 @@ export default function App() {
   // nama/emoji custom) + bangunan yang node-nya ada di model tapi belum
   // ke-assign room (ditampilin sementara sebagai "Bangunan N").
   const buildingDirectory = useMemo(
-    () => buildBuildingDirectory(mapBuildingKeys[activeMapKey] || [], roomsOnActiveMap),
+    () =>
+      buildBuildingDirectory(
+        mapBuildingKeys[activeMapKey] || [],
+        roomsOnActiveMap,
+        // Peta LPM: rumahnya bernomor, tampil sebagai "Rumah No. N" biar
+        // gampang dicari pakai nomor; bar THE HAVEN ikut lewat key
+        // TPX_Buildings_Haven yang dilaporkan TownMap3D.
+        activeMapKey === 'lpm'
+          ? { houseLabel: (n) => `Rumah No. ${n}`, houseEmoji: '🏠', houseSub: 'Rumah LPM' }
+          : undefined
+      ),
     [mapBuildingKeys, activeMapKey, roomsOnActiveMap]
   )
 

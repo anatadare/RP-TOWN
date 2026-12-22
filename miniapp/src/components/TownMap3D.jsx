@@ -9,6 +9,7 @@ import { buildWalkWorld } from '../lib/walkWorld'
 import { addPantaiHouses } from '../lib/pantaiHouses'
 import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { addLpmHouses } from '../lib/lpmHouses'
+import { addHavenBar } from '../lib/havenBar'
 import { hapticSelect } from '../lib/telegram'
 import AdBillboard from './Billboard3D'
 
@@ -536,6 +537,7 @@ function TownModel({
       addPantaiSeaHouses(scene) // area laut: rumah panggung + jembatan (lib/pantaiLaut.js)
     } else if (mapDef?.interiorPlan === 'lpm') {
       addLpmHouses(scene, mapDef.walkWaterDrop ?? 0, mapDef.landExpand ?? 0, mapDef.walkCell ?? 2)
+      addHavenBar(scene) // bar THE HAVEN di TERLARANG, menggantikan kotak F12 (pintu tertutup di tampilan peta)
     }
   }, [scene, modelUrl])
 
@@ -682,7 +684,15 @@ function TownModel({
     if (!onBuildingsLoaded) return
     const keys = new Set()
     scene.traverse((obj) => {
-      if (obj.isMesh && obj.name.startsWith(BUILDING_PREFIX)) keys.add(obj.name)
+      // Bangunan yang beneran tampil: grup TPX_Buildings_N berisi rumah baru
+      // (LPM/Pantai) / TPX_Buildings_Haven (bar THE HAVEN), atau mesh
+      // TPX_Buildings_N lama yang masih tampil. Mesh lama yang sudah diganti
+      // disembunyikan (visible=false), jadi tidak ikut -- kalau ikut, search
+      // bar nunjukkin nomor yang sudah tidak ada dan fokus kameranya ke
+      // posisi lama yang kosong. Kotak fasilitas TPX_Buildings_F* juga tidak
+      // ikut (bukan rumah bernomor / belum jadi bangunan yang bisa dicari).
+      if (!obj.visible) return
+      if (/^TPX_Buildings_(\d+|Haven)$/.test(obj.name || '')) keys.add(obj.name)
     })
     onBuildingsLoaded(Array.from(keys))
   }, [scene, onBuildingsLoaded])
@@ -856,7 +866,9 @@ function FocusBuilding({ groupRef, focusRequest }) {
 
     let targetObj = null
     groupRef.current.traverse((obj) => {
-      if (obj.isMesh && obj.name === focusRequest.buildingKey) targetObj = obj
+      // Grup rumah baru (LPM/Pantai) & bar THE HAVEN juga boleh jadi target,
+      // bukan cuma mesh; yang disembunyikan (model lama) dilewati.
+      if (obj.visible && obj.name === focusRequest.buildingKey) targetObj = obj
     })
     if (!targetObj) return
 
