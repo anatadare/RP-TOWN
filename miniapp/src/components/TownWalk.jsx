@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { MAPS } from '../lib/maps'
 import { WalkBillboard } from './Billboard3D'
 import { buildWalkWorld, ROAD_LIFT } from '../lib/walkWorld'
+import { solveOrbitCamera } from '../lib/cameraCollision'
 import { createPlayer, stepPlayer, PLAYER } from '../lib/walkController'
 import { buildInteriorWorld, HOUSE } from '../lib/houseInterior'
 import { makeVisitBuilding, nearestVisitBuilding, teleportSpotForBuilding } from '../lib/houseVisit'
@@ -697,26 +698,19 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     s.tz += (p.z - s.tz) * kx
     s.ty += (p.y + 1.35 - s.ty) * ky
 
-    const cp = Math.cos(inp.pitch)
-    const dirX = Math.sin(inp.yaw) * cp
-    const dirY = Math.sin(inp.pitch)
-    const dirZ = Math.cos(inp.yaw) * cp
-    const dist = inp.dist
-    const yLow = Math.min(s.ty, s.ty + dirY * dist) - 0.2
-    const yHigh = Math.max(s.ty, s.ty + dirY * dist) + 0.2
-    const hit = world.castWalls2D(s.tx, s.tz, s.tx + dirX * dist, s.tz + dirZ * dist, yLow, yHigh)
-    const hLen = Math.max(0.5, dist * cp)
-    const wantedDist = hit >= 1 ? dist : dist * Math.max(0.12, hit - 0.35 / hLen)
-    // mendekat (kena tembok) langsung, menjauh pelan-pelan biar gak "loncat"
-    s.curDist =
-      wantedDist < s.curDist ? wantedDist : s.curDist + (wantedDist - s.curDist) * (1 - Math.exp(-3 * delta))
-    s.curDist = Math.min(s.curDist, dist)
-
-    let camX = s.tx + dirX * s.curDist
-    let camY = s.ty + dirY * s.curDist
-    let camZ = s.tz + dirZ * s.curDist
-    const groundUnderCam = world.groundY(camX, camZ, camY + 3)
-    if (groundUnderCam !== null && camY < groundUnderCam + 0.45) camY = groundUnderCam + 0.45
+    // Camera collision (lib/cameraCollision.js): kamera ditarik mendekat
+    // sebelum menembus dinding/slab lantai/plafon, dan tidak lagi terangkat
+    // ke lantai di atasnya di dalam bangunan bertingkat seperti bar THE
+    // HAVEN. Mendekat langsung, menjauh pelan-pelan biar gak "loncat".
+    const cam = solveOrbitCamera({
+      tx: s.tx, ty: s.ty, tz: s.tz,
+      yaw: inp.yaw, pitch: inp.pitch, dist: inp.dist,
+      curDist: s.curDist, delta, world,
+    })
+    s.curDist = cam.dist
+    let camX = cam.x
+    let camY = cam.y
+    let camZ = cam.z
     // di dalam rumah: kamera gak boleh tembus plafon
     if (camPreset && camY > camPreset.maxY) camY = camPreset.maxY
 
@@ -755,7 +749,8 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       camX = p.x + sx * cpp * d
       camZ = p.z + sz * cpp * d
       camY = headY + Math.sin(inp.pitch) * d
-      const gy = world.groundY(camX, camZ, camY + 3)
+      // terrain asli saja, bukan lantai pijak bertingkat (lihat cameraCollision.js)
+      const gy = (world.terrainY || world.groundY)(camX, camZ, camY + 3)
       if (gy !== null && camY < gy + 0.3) camY = gy + 0.3
       if (camPreset && camY > camPreset.maxY) camY = camPreset.maxY
       camera.position.set(camX, camY, camZ)

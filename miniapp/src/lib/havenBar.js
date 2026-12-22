@@ -1025,6 +1025,11 @@ function addHavenCollision(root) {
   wx(0.8, 5.35, 2.95, L2, L2 + 3.5); wx(7.25, 9, 2.95, L2, L2 + 3.5)
   // partisi toilet VIP (celah pintu di sisi barat)
   wz(-5.85, -4.65, 6.9, L2, L2 + 3.5); wx(6.9, 8.85, -3.7, L2, L2 + 3.5)
+  // plafon VIP (slab atap visualnya noCollide): collider ini khusus supaya
+  // camera collision menahan kamera di bawah atap, bukan menembusnya saat
+  // pitch tinggi. Rentang y-nya jauh di atas kepala pemain lantai 2, jadi
+  // tidak menghalangi jalan.
+  box2(0.4, 9.4, -6.4, 3.3, L2 + 3.55, L2 + 3.89)
   // dinding belakang rooftop pergola + railing balkon/rooftop
   wx(-6.7, 0.9, -5.9, L2, L2 + 3.1)
   wz(-6.3, 6.3, -9.05, L2, L2 + 1.05)

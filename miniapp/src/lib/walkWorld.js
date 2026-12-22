@@ -44,6 +44,8 @@ class TriHash {
     this.cell = cellSize
     this.n = Math.floor(tris.length / 9)
     this.map = new Map()
+    this.rayStamp = new Int32Array(this.n)
+    this.rayStampId = 0
     for (let i = 0; i < this.n; i++) {
       const o = i * 9
       const x0 = tris[o], z0 = tris[o + 2]
@@ -86,6 +88,57 @@ class TriHash {
       if (l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6) continue
       const y = l0 * y0 + l1 * y1 + l2 * y2
       if (y <= yMax && y > best) best = y
+    }
+    return best
+  }
+
+  // Tembak segmen 3D (o -> o+d) ke segitiga-segitiga di sel yang dilewati
+  // proyeksinya di bidang XZ. Balik t terdekat di [0..1] (1 = bebas).
+  // Dipakai kamera orbit supaya gak tembus dinding, lantai, dan plafon:
+  // castWalls2D saja tidak melihat permukaan horizontal (slab lantai 2 bar
+  // THE HAVEN), jadi kamera pitch tinggi bisa naik menembusnya.
+  raycast(ox, oy, oz, dx, dy, dz) {
+    const hLen = Math.hypot(dx, dz)
+    const steps = Math.max(1, Math.ceil(hLen / (this.cell * 0.5)))
+    const t = this.tris
+    let best = 1
+    this.rayStampId++
+    const stamp = this.rayStampId
+    for (let s = 0; s <= steps; s++) {
+      const px = ox + (dx * s) / steps, pz = oz + (dz * s) / steps
+      const ci = Math.floor(px / this.cell), cj = Math.floor(pz / this.cell)
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          const list = this.map.get(key(ci + di, cj + dj))
+          if (!list) continue
+          for (let n = 0; n < list.length; n++) {
+            const i = list[n]
+            if (this.rayStamp[i] === stamp) continue
+            this.rayStamp[i] = stamp
+            const o = i * 9
+            const ax = t[o], ay = t[o + 1], az = t[o + 2]
+            const e1x = t[o + 3] - ax, e1y = t[o + 4] - ay, e1z = t[o + 5] - az
+            const e2x = t[o + 6] - ax, e2y = t[o + 7] - ay, e2z = t[o + 8] - az
+            // Möller–Trumbore, dua sisi (lantai pijak cuma satu bidang)
+            const pvx = dy * e2z - dz * e2y
+            const pvy = dz * e2x - dx * e2z
+            const pvz = dx * e2y - dy * e2x
+            const det = e1x * pvx + e1y * pvy + e1z * pvz
+            if (det > -1e-9 && det < 1e-9) continue
+            const inv = 1 / det
+            const tvx = ox - ax, tvy = oy - ay, tvz = oz - az
+            const u = (tvx * pvx + tvy * pvy + tvz * pvz) * inv
+            if (u < 0 || u > 1) continue
+            const qvx = tvy * e1z - tvz * e1y
+            const qvy = tvz * e1x - tvx * e1z
+            const qvz = tvx * e1y - tvy * e1x
+            const v = (dx * qvx + dy * qvy + dz * qvz) * inv
+            if (v < 0 || u + v > 1) continue
+            const hitT = (e2x * qvx + e2y * qvy + e2z * qvz) * inv
+            if (hitT > 1e-4 && hitT < best) best = hitT
+          }
+        }
+      }
     }
     return best
   }
@@ -432,16 +485,38 @@ export function buildWalkWorld({ water, green, roads, buildings, trunks = [], pr
     return u >= v ? h00 + (h10 - h00) * u + (h11 - h10) * v : h00 + (h11 - h01) * u + (h01 - h00) * v
   }
 
-  // Permukaan tertinggi di (x,z) yang masih terjangkau (<= yMax); null kalau
-  // gak ada pijakan sama sekali (laut / tepi dunia).
-  function groundY(x, z, yMax) {
+  // Tinggi TANAH saja (jalan, terrain hijau, tanah pengisi), tanpa lantai
+  // pijak tambahan. Kamera orbit memakai ini buat gak tenggelam ke tanah:
+  // kalau lantai pijak ikut dihitung, kamera di lantai 1 bar THE HAVEN
+  // mengira lantai 2 di atasnya adalah "tanah" dan terangkat menembus slab
+  // ke lantai 2 (bug camera clipping yang dilaporkan user).
+  function terrainY(x, z, yMax) {
     let best = roadHash.heightAt(x, z, yMax)
-    if (floorHash) { const fl = floorHash.heightAt(x, z, yMax); if (fl > best) best = fl }
     const g = greenHash.heightAt(x, z, yMax)
     if (g > best) best = g
     const f = fillAt(x, z)
     if (f !== null && f <= yMax && f > best) best = f
     return best === -Infinity ? null : best
+  }
+
+  // Permukaan tertinggi di (x,z) yang masih terjangkau (<= yMax); null kalau
+  // gak ada pijakan sama sekali (laut / tepi dunia).
+  function groundY(x, z, yMax) {
+    let best = terrainY(x, z, yMax)
+    if (best === null) best = -Infinity
+    if (floorHash) { const fl = floorHash.heightAt(x, z, yMax); if (fl > best) best = fl }
+    return best === -Infinity ? null : best
+  }
+
+  // Tembak segmen 3D dari (ox,oy,oz) ke (ex,ey,ez) ke segitiga bangunan
+  // (termasuk collider box bar/rumah) dan lantai pijak. Balik t di [0..1]
+  // (1 = bebas). Buat camera collision: kamera ditarik mendekat sebelum
+  // menembus dinding, slab lantai, atau plafon.
+  function castSegment3D(ox, oy, oz, ex, ey, ez) {
+    const dx = ex - ox, dy = ey - oy, dz = ez - oz
+    let best = buildingHash.raycast(ox, oy, oz, dx, dy, dz)
+    if (floorHash) best = Math.min(best, floorHash.raycast(ox, oy, oz, dx, dy, dz))
+    return best
   }
 
   // ---- tembok bangunan (grid) ----------------------------------------------
@@ -673,8 +748,10 @@ export function buildWalkWorld({ water, green, roads, buildings, trunks = [], pr
     groundMesh,
     walls,
     groundY,
+    terrainY,
     resolveWalls,
     castWalls2D,
+    castSegment3D,
     clearanceAt,
     insideBuilding,
     findSpawn,
