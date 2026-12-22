@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -209,10 +209,11 @@ function Bridge({ pts, w }) {
   )
 }
 
-// ---------- Billboard di laut (bawah-tengah peta, tempat laut terbuka) ----------
+// ---------- Billboard di laut (laut terbuka di antara pulau kiri-atas, kiri-bawah & tengah) ----------
+// Sengaja di tengah peta, bukan di tepi depan, supaya tidak menutupi pulau saat kamera zoom dari bawah.
 // Gambar iklan ikut `billboard.imageUrl` dari lib/maps.js (kosong = polos).
-const BILLBOARD_LOCAL = [2.3, 15.8]
-const BILLBOARD_PANEL_WIDTH = 9
+const BILLBOARD_LOCAL = [-10.7, -3.3]
+const BILLBOARD_PANEL_WIDTH = 8.5
 
 function LpmBillboard({ portrait, imageUrl }) {
   const footprint = useMemo(() => {
@@ -247,10 +248,45 @@ function Scene({ portrait }) {
 }
 
 // ---------- Kamera ----------
-// Pas memuat seluruh peta di area kosong (antara header & bottom nav), lalu boleh digeser/diputar/di-zoom.
-function CameraRig({ portrait }) {
-  const { camera, size, controls } = useThree()
+// Interaksi SAMA dengan preview Kawasan Pantai (IslandPreview3D): 1 jari / drag = putar,
+// cubit / scroll = zoom, tanpa geser. Ketuk peta = zoom pelan ke sudut rendah (horizon kelihatan),
+// ketuk lagi = kembali. Geseran, putaran & cubit 2 jari TIDAK dihitung ketukan.
+//
+// Pose kamera. JAUH = seluruh peta muat di layar (sudut tinggi). DEKAT = hasil zoom saat diketuk:
+// lebih dekat & sudut serendah batas OrbitControls (maxPolarAngle). Jarak DEKAT dihitung dari
+// LEBAR layar supaya hasilnya sama baiknya di HP pendek/tinggi.
+const TARGET = new THREE.Vector3(0, 0.3, 0)
+const FAR_POLAR = Math.PI / 2 - ELEVATION
+const NEAR_POLAR = 1.3 // rad dari atas; = maxPolarAngle di OrbitControls
+const NEAR_WIDTH_PORTRAIT = 30 // lebar dunia yang terlihat saat zoom (di bidang target)
+const NEAR_WIDTH_LANDSCAPE = 46
+const NEAR_MIN_DIST = 20
+const ZOOM_MS = 1000
 
+const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
+const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
+
+// Atur kamera: peta muat di area kosong (antara header & bottom nav) + animasi zoom jauh <-> dekat.
+function CameraRig({ portrait, zoomed }) {
+  const { camera, size, controls } = useThree()
+  const fit = useRef(100)
+  const near = useRef(60)
+  const anim = useRef(null)
+  const zoomedRef = useRef(zoomed)
+  const mounted = useRef(false)
+
+  const place = (r, polar, az) => {
+    camera.position.set(
+      TARGET.x + r * Math.sin(polar) * Math.sin(az),
+      TARGET.y + r * Math.cos(polar),
+      TARGET.z + r * Math.sin(polar) * Math.cos(az),
+    )
+    camera.lookAt(TARGET)
+    if (controls) controls.update()
+  }
+  const poseFor = (z) => (z ? { r: near.current, polar: NEAR_POLAR } : { r: fit.current, polar: FAR_POLAR })
+
+  // ukuran layar / orientasi berubah: hitung ulang jarak "muat" lalu langsung pindah (tanpa animasi)
   useLayoutEffect(() => {
     const availH = Math.max(120, size.height - TOP_INSET - BOTTOM_INSET)
     const vfov = THREE.MathUtils.degToRad(camera.fov)
@@ -260,43 +296,61 @@ function CameraRig({ portrait }) {
     const spanV = (portrait ? DATA.width : DATA.depth) + 4
     const distW = spanH / 2 / Math.tan(hfov / 2)
     const distV = ((spanV * Math.sin(ELEVATION) + 4) / (2 * Math.tan(vfov / 2))) * (size.height / availH)
-    const dist = Math.max(distW, distV)
+    fit.current = Math.max(distW, distV)
+    const visibleW = portrait ? NEAR_WIDTH_PORTRAIT : NEAR_WIDTH_LANDSCAPE
+    near.current = THREE.MathUtils.clamp(visibleW / (2 * Math.tan(hfov / 2)), NEAR_MIN_DIST, fit.current * 0.95)
 
     // geser tampilan supaya peta berada di tengah area kosong, bukan di tengah layar penuh
     camera.aspect = aspect
     camera.setViewOffset(size.width, size.height, 0, -SHIFT_PX, size.width, size.height)
     camera.updateProjectionMatrix()
 
-    camera.position.set(0, Math.sin(ELEVATION) * dist, Math.cos(ELEVATION) * dist)
-    camera.lookAt(0, 0, 0)
+    anim.current = null
     if (controls) {
-      controls.target.set(0, 0, 0)
-      controls.minDistance = 26
-      controls.maxDistance = dist * 1.35
-      controls.update()
+      controls.enabled = true
+      controls.minDistance = NEAR_MIN_DIST * 0.8
+      controls.maxDistance = fit.current * 1.35
     }
+    const { r, polar } = poseFor(zoomedRef.current)
+    place(r, polar, 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera, size, portrait, controls])
 
-  return null
-}
+  // diketuk: animasikan dari posisi kamera SEKARANG (boleh sudah diputar user) ke pose tujuan
+  useEffect(() => {
+    zoomedRef.current = zoomed
+    if (!mounted.current) {
+      mounted.current = true
+      return
+    }
+    const off = camera.position.clone().sub(TARGET)
+    const from = {
+      r: off.length(),
+      polar: Math.acos(THREE.MathUtils.clamp(off.y / off.length(), -1, 1)),
+      az: Math.atan2(off.x, off.z),
+    }
+    const to = poseFor(zoomed)
+    anim.current = { from, to: { ...to, az: 0 }, t0: performance.now() }
+    if (controls) controls.enabled = false
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoomed])
 
-// Batasi geseran supaya peta tidak lepas dari layar.
-function PanLimit({ portrait }) {
-  const { camera, controls } = useThree()
-  const bx = ((portrait ? DATA.depth : DATA.width) / 2) * 0.8
-  const bz = ((portrait ? DATA.width : DATA.depth) / 2) * 0.8
   useFrame(() => {
-    if (!controls) return
-    const t = controls.target
-    const nx = THREE.MathUtils.clamp(t.x, -bx, bx)
-    const nz = THREE.MathUtils.clamp(t.z, -bz, bz)
-    if (nx !== t.x || nz !== t.z) {
-      camera.position.x += nx - t.x
-      camera.position.z += nz - t.z
-      t.x = nx
-      t.z = nz
+    const an = anim.current
+    if (!an) return
+    const k = Math.min(1, (performance.now() - an.t0) / ZOOM_MS)
+    const e = easeInOut(k)
+    place(
+      an.from.r + (an.to.r - an.from.r) * e,
+      an.from.polar + (an.to.polar - an.from.polar) * e,
+      lerpAngle(an.from.az, an.to.az, e),
+    )
+    if (k >= 1) {
+      anim.current = null
+      if (controls) controls.enabled = true
     }
   })
+
   return null
 }
 
@@ -304,11 +358,35 @@ export default function LpmMiniature3D({ billboard = null }) {
   const portrait = usePortrait()
   const hour = useHour()
   const look = getLook(hour)
+  const [zoomed, setZoomed] = useState(false)
   // Matahari/bulan menempel ke layar di pita atas (di bawah header), bergerak kiri -> kanan sesuai jam.
   const sky = { depthK: 0.45, sizeK: 0.021, xNdc: [-0.62, 0.62], yPx: 66, humpPx: 12, shiftPx: SHIFT_PX }
 
+  // Ketukan = jari/mouse naik di titik yang hampir sama dengan saat turun & singkat.
+  const tap = useRef(null)
+  const onPointerDown = (e) => {
+    if (tap.current) tap.current.multi = true // jari ke-2 = cubit
+    else tap.current = { x: e.clientX, y: e.clientY, t: performance.now(), multi: false }
+  }
+  const onPointerUp = (e) => {
+    const d = tap.current
+    tap.current = null
+    if (!d || d.multi) return
+    const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y)
+    if (moved < 8 && performance.now() - d.t < 400) setZoomed((z) => !z)
+  }
+  const onPointerCancel = () => {
+    tap.current = null
+  }
+
   return (
-    <div className="island-preview" aria-label="Miniatur peta LPM">
+    <div
+      className="island-preview"
+      aria-label="Miniatur peta LPM"
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+    >
       <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 1, far: 1500, position: [0, 100, 60] }}>
         <color attach="background" args={[look.ocean]} />
         <hemisphereLight color={look.hemi[0]} groundColor={look.hemi[1]} intensity={look.hemi[2]} />
@@ -331,17 +409,15 @@ export default function LpmMiniature3D({ billboard = null }) {
         <LpmBillboard portrait={portrait} imageUrl={billboard?.imageUrl} />
         <SkyBody kind="sun" hour={hour} portrait={portrait} screen={sky} />
         <SkyBody kind="moon" hour={hour} portrait={portrait} screen={sky} />
-        <CameraRig portrait={portrait} />
-        <PanLimit portrait={portrait} />
+        <CameraRig portrait={portrait} zoomed={zoomed} />
         <OrbitControls
           makeDefault
+          target={[TARGET.x, TARGET.y, TARGET.z]}
+          enablePan={false}
           enableDamping
           dampingFactor={0.08}
-          screenSpacePanning={false}
-          minPolarAngle={0.1}
-          maxPolarAngle={1.2}
-          mouseButtons={{ LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }}
-          touches={{ ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }}
+          minPolarAngle={0.25}
+          maxPolarAngle={1.3}
         />
       </Canvas>
     </div>
