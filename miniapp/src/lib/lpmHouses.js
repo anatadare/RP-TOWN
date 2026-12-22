@@ -755,9 +755,16 @@ export function addLpmHouses(scene, waterDrop = 0, landExpand = 0, cell = 2) {
 
   const old = []
   scene.traverse((obj) => {
-    if (obj.isMesh && obj.geometry && HOUSE_RE.test(obj.name || '')) old.push(obj)
+    if (!HOUSE_RE.test(obj.name || '')) return
+    // Node rumah bisa berupa mesh langsung (glb asli) atau grup berisi mesh
+    // anak (glb terkompres meshopt/gltfpack memecah node bernama begitu).
+    // Keduanya diterima; transform node-nya sama.
+    if (obj.isMesh && obj.geometry) old.push(obj)
+    else if (obj.children?.some((ch) => ch.isMesh && ch.geometry)) old.push(obj)
   })
   if (!old.length) return
+  // Kotak pembatas rumah lama di frame lokal scene (buat mesh maupun grup).
+  const localBox = (obj) => new THREE.Box3().setFromObject(obj).applyMatrix4(inv)
 
   // Dunia jalan LAMA (jalan GLB) buat penempatan; lantai dihitung dari dunia
   // jalan FINAL (jalan baru) -- lihat di bawah.
@@ -772,18 +779,14 @@ export function addLpmHouses(scene, waterDrop = 0, landExpand = 0, cell = 2) {
   // pusat kumpulan rumah lama (frame lokal scene)
   const center = new THREE.Vector3()
   for (const obj of old) {
-    if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox()
-    rel.multiplyMatrices(inv, obj.matrixWorld)
-    center.add(obj.geometry.boundingBox.clone().applyMatrix4(rel).getCenter(new THREE.Vector3()))
+    center.add(localBox(obj).getCenter(new THREE.Vector3()))
   }
   center.divideScalar(old.length)
 
   const buildings = []
   for (const obj of old) {
     const num = Number(HOUSE_RE.exec(obj.name)[1])
-    if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox()
-    rel.multiplyMatrices(inv, obj.matrixWorld)
-    const bb = obj.geometry.boundingBox.clone().applyMatrix4(rel)
+    const bb = localBox(obj)
     buildings.push({
       obj, num,
       cx: (bb.min.x + bb.max.x) / 2,

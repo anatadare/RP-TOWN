@@ -1114,6 +1114,7 @@ export function addHavenBar(scene) {
   const facility = scene.getObjectByName('TPX_Buildings_F12')
   if (facility) {
     facility.visible = false
+    facility.userData.replaced = true
     facility.traverse((o) => { if (o.isMesh) o.userData.replaced = true })
     scene.userData.havenReplacedFacility = 'TPX_Buildings_F12'
   }

@@ -35,6 +35,7 @@ import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
 import { addHavenBar, collectHavenDoors, updateHavenDoors } from '../lib/havenBar'
+import { collectCullables, updateCullables, revealQueued, primeCullables } from '../lib/lpmPerf'
 import {
   lockTelegramSwipe,
   unlockTelegramSwipe,
@@ -431,6 +432,19 @@ function prepareWalkScene(scene, waterDrop = 0, interiorPlan = null, landExpand 
     polygonOffsetUnits: 1,
   })
   const canopies = []
+  // Cache clone material: 500 rumah & 717 pohon berbagi material yang sama,
+  // jadi clone-nya cukup sekali per material asal, bukan sekali per mesh
+  // (dulu tiap mesh rumah/pohon dapat material sendiri-sendiri = ribuan
+  // material di memori GPU). Geometri memang sudah berbagi dari awal.
+  const matCloneCache = new Map()
+  const cloneMatShared = (mat) => {
+    let m = matCloneCache.get(mat)
+    if (!m) {
+      m = mat.clone()
+      matCloneCache.set(mat, m)
+    }
+    return m
+  }
   const lift = new THREE.Vector3()
   const box = new THREE.Box3()
   const c = new THREE.Vector3()
@@ -461,12 +475,12 @@ function prepareWalkScene(scene, waterDrop = 0, interiorPlan = null, landExpand 
         lift.set(0, ROAD_LIFT, 0).applyMatrix4(inv).sub(a)
         obj.position.add(lift)
       }
-      obj.material = obj.material.clone()
+      obj.material = cloneMatShared(obj.material)
       obj.material.polygonOffset = true
       obj.material.polygonOffsetFactor = -2
       obj.material.polygonOffsetUnits = -2
     } else if (grp === 'TPX_Buildings') {
-      obj.material = obj.material.clone()
+      obj.material = cloneMatShared(obj.material)
       if (obj.material.emissive) obj.material.emissive.set('#000000')
       obj.material.emissiveIntensity = 0
     } else if (grp === 'TPX_GreenAreas') {
@@ -478,12 +492,14 @@ function prepareWalkScene(scene, waterDrop = 0, interiorPlan = null, landExpand 
     } else if (grp === 'TPX_Trees') {
       const count = obj.geometry?.getAttribute('position')?.count || 0
       if (count > TRUNK_MAX_VERTS) {
-        // tajuk pohon: dibikin memudar kalau kamera/karakter ada di dalamnya
-        obj.material = obj.material.clone()
+        // tajuk pohon: dibikin memudar kalau kamera/karakter ada di dalamnya.
+        // Materialnya tetap berbagi dengan pohon lain; clone per pohon baru
+        // dibuat saat tajuk ini benar-benar harus memudar (lihat WalkPlayer),
+        // jadi 717 pohon tidak lagi memegang 717 material sendiri-sendiri.
         box.setFromObject(obj)
         box.getCenter(c)
         box.getSize(s)
-        canopies.push({ mat: obj.material, x: c.x, y: c.y, z: c.z, r: Math.max(s.x, s.y, s.z) / 2, op: 1 })
+        canopies.push({ mesh: obj, sharedMat: obj.material, mat: obj.material, cloned: false, x: c.x, y: c.y, z: c.z, r: Math.max(s.x, s.y, s.z) / 2, op: 1 })
       }
     }
   })
@@ -811,7 +827,22 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       const rr = c.r * c.r * 0.9
       const inside = cx2 * cx2 + cy2 * cy2 + cz2 * cz2 < rr || hx * hx + hy * hy + hz * hz < rr
       const target = inside ? 0.25 : 1
-      if (Math.abs(c.op - target) < 0.005) continue
+      if (Math.abs(c.op - target) < 0.005) {
+        // sudah pekat lagi: kembalikan material bersama, buang clone-nya
+        if (target === 1 && c.cloned && c.mesh) {
+          c.mesh.material = c.sharedMat
+          c.mat = c.sharedMat
+          c.cloned = false
+        }
+        continue
+      }
+      // baru clone material tajuk ini saat memang harus memudar, supaya
+      // material bersama pohon lain tidak ikut berubah
+      if (!c.cloned && c.mesh) {
+        c.mat = c.sharedMat.clone()
+        c.mesh.material = c.mat
+        c.cloned = true
+      }
       c.op += (target - c.op) * Math.min(1, delta * 8)
       const transparent = c.op < 0.999
       c.mat.opacity = c.op
@@ -1213,6 +1244,30 @@ function HavenDoorAnimator({ root, selfRef }) {
   return null
 }
 
+// Batas jarak gambar + pemuatan bertahap khusus peta LPM (lib/lpmPerf.js):
+// rumah/pohon/fasilitas jauh disembunyikan, yang masuk radius dimunculkan
+// maksimal 24 per frame dari yang terdekat. Tanah, jalan, air, dan bar
+// THE HAVEN selalu tampil, jadi frame pertama langsung bisa dimainkan
+// sementara rumah & pohon sekitar spawn menyusul dalam beberapa frame.
+function DistanceCuller({ root, selfRef, spawn }) {
+  const state = useMemo(() => {
+    const items = collectCullables(root)
+    const queue = []
+    if (spawn) primeCullables(items, spawn.x, spawn.z, queue)
+    return { items, queue, acc: 0 }
+  }, [root, spawn])
+  useFrame((_, delta) => {
+    revealQueued(state.queue)
+    state.acc += delta
+    if (state.acc < 0.2) return
+    state.acc = 0
+    const me = selfRef.current
+    if (!me || !me.ready) return
+    updateCullables(state.items, me.x, me.z, state.queue)
+  })
+  return null
+}
+
 function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, doorRt, onNearDoor, teleportRequest, onTeleportDone, onDirectory }) {
   const { scene } = useGLTF(modelUrl)
   const cached = useMemo(() => getWalkCache(scene, modelUrl), [scene, modelUrl])
@@ -1268,10 +1323,14 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
     [world, spawnOverride, built, teleportSpot]
   )
   const span = mapSpan(world)
+  const isLpm = !!built.root.userData.havenSpawn
 
   return (
     <>
-      <fog attach="fog" args={[sky.color, 110, Math.max(520, span * 1.3)]} />
+      {/* LPM: fog menutup di 460 m, sejalan batas jarak gambar rumah 280 m /
+          fasilitas 420 m (lib/lpmPerf.js), jadi rumah jauh tidak muncul
+          tiba-tiba di depan mata dan GPU tidak menggambar 7 pulau sekaligus */}
+      <fog attach="fog" args={isLpm ? [sky.color, 90, 460] : [sky.color, 110, Math.max(520, span * 1.3)]} />
       <MapVisuals cached={cached} />
       <WalkPlayer
         world={world}
@@ -1291,6 +1350,7 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         <DoorSystem doors={built.data.doors} root={built.root} world={world} selfRef={selfRef} doorRt={doorRt} onNear={onNearDoor} />
       )}
       <HavenDoorAnimator root={built.root} selfRef={selfRef} />
+      {isLpm && <DistanceCuller root={built.root} selfRef={selfRef} spawn={spawn} />}
     </>
   )
 }
