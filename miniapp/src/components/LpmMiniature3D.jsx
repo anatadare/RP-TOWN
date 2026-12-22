@@ -1,0 +1,349 @@
+import { useLayoutEffect, useMemo } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { OrbitControls } from '@react-three/drei'
+import * as THREE from 'three'
+import AdBillboard from './Billboard3D'
+import DATA from '../lib/lpmMiniatureData'
+import { Ocean, SkyBody, getLook, useHour, usePortrait } from './IslandPreview3D'
+
+// ============================================================
+// Preview peta LPM sebagai MINIATUR 3D (pengganti gambar 2D di layar pemilih peta).
+// 8 pulau dengan rumah, pohon, danau, sungai & jembatan, plus matahari/bulan sesuai
+// jam dan billboard di laut. Bentuk pulau/posisi rumah/pohon/jembatan diambil dari
+// gambar referensi peta LPM (lib/lpmMiniatureData.js). Semuanya primitif three.js,
+// tanpa file .glb.
+//
+// Ini HANYA tampilan preview. Peta asli LPM (TownWalk / lpm.glb) tidak disentuh --
+// baru dimuat saat pemain menekan "Jelajahi".
+// ============================================================
+
+// Peta yang memakai miniatur ini (key dari lib/maps.js). Kosongkan array untuk kembali
+// ke preview 2D lama (MapPreview2D) tanpa ubah apa pun lagi.
+const LPM_MINIATURE_MAP_KEYS = ['lpm']
+export const hasLpmMiniature = (mapKey) => LPM_MINIATURE_MAP_KEYS.includes(mapKey)
+
+const TOP_INSET = 130 // area header + pemilih peta di atas (px)
+const BOTTOM_INSET = 84 // bottom nav (px)
+const ELEVATION = THREE.MathUtils.degToRad(62) // sudut kamera dari permukaan laut (hampir dari atas, sedikit miring)
+const SHIFT_PX = (TOP_INSET - BOTTOM_INSET) / 2
+
+const LAND_Y = 0.55 // tinggi tepi pantai
+const TOP_Y = LAND_Y + 0.12 // tinggi permukaan krem di atas pantai
+const CLIFF_BOTTOM = -1.3
+const BRIDGE_Y = 0.7
+
+const C = {
+  rim: '#d6c39b',
+  cliff: '#a98f5c',
+  core: '#c3c3a6',
+  coreSide: '#b0b093',
+  shallow: '#4fc3e8',
+  trunk: '#7a4a2a',
+  leaf: ['#1fb524', '#25a826', '#1b9f2a'],
+  wall: '#efe9dc',
+  roof: '#8b8173',
+  roofDark: '#6f675b',
+  door: '#c4631a',
+  window: '#7e8da0',
+  plank: '#9a928c',
+  post: '#5e5650',
+}
+
+// ---------- bentuk dari data ----------
+// Data: (x, z). Shape three.js memakai (x, y) dengan y = -z, lalu dirotasi supaya y -> -z dunia.
+const toShape = (outer, holes = []) => {
+  const sh = new THREE.Shape(outer.map(([x, z]) => new THREE.Vector2(x, -z)))
+  holes.forEach((h) => sh.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, -z)))))
+  return sh
+}
+const extruded = (outer, holes, depth) => {
+  const g = new THREE.ExtrudeGeometry(toShape(outer, holes), { depth, bevelEnabled: false, curveSegments: 1 })
+  g.rotateX(-Math.PI / 2) // sisi y shape -> -z dunia, kedalaman ekstrusi -> naik (+y)
+  return g
+}
+
+function Islands() {
+  const parts = useMemo(
+    () =>
+      DATA.islands.map((isl) => {
+        const base = extruded(isl.outer, isl.holes, LAND_Y - CLIFF_BOTTOM)
+        const tops = isl.inner.map((p) => extruded(p.outer, p.holes, 0.12))
+        // lapisan air dangkal: bentuk pulau diperbesar sedikit dari titik tengahnya
+        const cx = isl.outer.reduce((a, p) => a + p[0], 0) / isl.outer.length
+        const cz = isl.outer.reduce((a, p) => a + p[1], 0) / isl.outer.length
+        const grown = isl.outer.map(([x, z]) => [cx + (x - cx) * 1.07, cz + (z - cz) * 1.07])
+        const halo = new THREE.ShapeGeometry(toShape(grown), 1)
+        halo.rotateX(-Math.PI / 2)
+        return { base, tops, halo }
+      }),
+    [],
+  )
+  return (
+    <group>
+      {parts.map((p, i) => (
+        <group key={i}>
+          <mesh geometry={p.halo} position={[0, 0.22, 0]}>
+            <meshBasicMaterial color={C.shallow} transparent opacity={0.3} depthWrite={false} />
+          </mesh>
+          <mesh geometry={p.base} position={[0, CLIFF_BOTTOM, 0]} castShadow receiveShadow>
+            <meshLambertMaterial attach="material-0" color={C.rim} flatShading />
+            <meshLambertMaterial attach="material-1" color={C.cliff} flatShading />
+          </mesh>
+          {p.tops.map((g, j) => (
+            <mesh key={j} geometry={g} position={[0, LAND_Y, 0]} receiveShadow>
+              <meshLambertMaterial attach="material-0" color={C.core} flatShading />
+              <meshLambertMaterial attach="material-1" color={C.coreSide} flatShading />
+            </mesh>
+          ))}
+        </group>
+      ))}
+    </group>
+  )
+}
+
+function Tree({ x, z, d, shade }) {
+  const r = (d / 2) * 0.98
+  const trunkH = r * 0.7
+  return (
+    <group position={[x, TOP_Y, z]}>
+      <mesh position={[0, trunkH / 2, 0]} castShadow>
+        <cylinderGeometry args={[r * 0.13, r * 0.18, trunkH, 6]} />
+        <meshLambertMaterial color={C.trunk} flatShading />
+      </mesh>
+      <mesh position={[0, trunkH + r * 0.72, 0]} scale={[1, 1.05, 1]} castShadow>
+        <icosahedronGeometry args={[r, 1]} />
+        <meshLambertMaterial color={C.leaf[shade % C.leaf.length]} flatShading />
+      </mesh>
+    </group>
+  )
+}
+
+// Atap pelana (prisma segitiga): bubungan memanjang di sumbu X.
+function gableRoofGeometry(w, d, h) {
+  const a = [-w / 2, 0, d / 2] // depan-kiri bawah
+  const b = [w / 2, 0, d / 2] // depan-kanan bawah
+  const c = [w / 2, 0, -d / 2] // belakang-kanan bawah
+  const e = [-w / 2, 0, -d / 2] // belakang-kiri bawah
+  const rl = [-w / 2, h, 0] // bubungan kiri
+  const rr = [w / 2, h, 0] // bubungan kanan
+  const tri = (p, q, r) => [...p, ...q, ...r]
+  const v = [
+    ...tri(a, b, rr), ...tri(a, rr, rl), // lereng depan
+    ...tri(c, e, rl), ...tri(c, rl, rr), // lereng belakang
+    ...tri(e, a, rl), // gable kiri
+    ...tri(b, c, rr), // gable kanan
+  ]
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3))
+  g.computeVertexNormals()
+  return g
+}
+
+function House({ x, z, yaw }) {
+  const W = 2.5
+  const Dp = 2.2
+  const Hh = 1.15
+  const roofGeo = useMemo(() => gableRoofGeometry(W + 0.5, Dp + 0.5, 1.0), [])
+  return (
+    <group position={[x, TOP_Y, z]} rotation={[0, THREE.MathUtils.degToRad(yaw), 0]}>
+      <mesh position={[0, Hh / 2, 0]} castShadow receiveShadow>
+        <boxGeometry args={[W, Hh, Dp]} />
+        <meshLambertMaterial color={C.wall} flatShading />
+      </mesh>
+      <mesh geometry={roofGeo} position={[0, Hh, 0]} castShadow>
+        <meshLambertMaterial color={C.roof} flatShading side={THREE.DoubleSide} />
+      </mesh>
+      {/* pintu & jendela di sisi depan (+z) */}
+      <mesh position={[-0.2, 0.42, Dp / 2 + 0.02]}>
+        <boxGeometry args={[0.5, 0.84, 0.06]} />
+        <meshLambertMaterial color={C.door} flatShading />
+      </mesh>
+      {[0.78, -0.95].map((wx) => (
+        <mesh key={wx} position={[wx, 0.65, Dp / 2 + 0.02]}>
+          <boxGeometry args={[0.45, 0.4, 0.05]} />
+          <meshLambertMaterial color={C.window} flatShading />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+function Bridge({ pts, w }) {
+  const { segs, joints, posts } = useMemo(() => {
+    const segs = []
+    const posts = []
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, z0] = pts[i]
+      const [x1, z1] = pts[i + 1]
+      const len = Math.hypot(x1 - x0, z1 - z0)
+      segs.push({ cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, len, ang: Math.atan2(z1 - z0, x1 - x0) })
+      const n = Math.max(0, Math.floor(len / 3.2))
+      for (let k = 1; k <= n; k++) {
+        const f = k / (n + 1)
+        posts.push([x0 + (x1 - x0) * f, z0 + (z1 - z0) * f])
+      }
+    }
+    return { segs, joints: pts.slice(1, -1), posts }
+  }, [pts])
+  return (
+    <group>
+      {segs.map((s, i) => (
+        <mesh key={i} position={[s.cx, BRIDGE_Y, s.cz]} rotation={[0, -s.ang, 0]} castShadow receiveShadow>
+          <boxGeometry args={[s.len, 0.14, w]} />
+          <meshLambertMaterial color={C.plank} flatShading />
+        </mesh>
+      ))}
+      {joints.map(([x, z], i) => (
+        <mesh key={i} position={[x, BRIDGE_Y, z]} castShadow receiveShadow>
+          <cylinderGeometry args={[w / 2, w / 2, 0.14, 12]} />
+          <meshLambertMaterial color={C.plank} flatShading />
+        </mesh>
+      ))}
+      {posts.map(([x, z], i) => (
+        <mesh key={i} position={[x, (BRIDGE_Y - 0.07 + CLIFF_BOTTOM) / 2, z]} castShadow>
+          <cylinderGeometry args={[0.13, 0.13, BRIDGE_Y - 0.07 - CLIFF_BOTTOM, 6]} />
+          <meshLambertMaterial color={C.post} flatShading />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+// ---------- Billboard di laut (bawah-tengah peta, tempat laut terbuka) ----------
+// Gambar iklan ikut `billboard.imageUrl` dari lib/maps.js (kosong = polos).
+const BILLBOARD_LOCAL = [2.3, 15.8]
+const BILLBOARD_PANEL_WIDTH = 9
+
+function LpmBillboard({ portrait, imageUrl }) {
+  const footprint = useMemo(() => {
+    // lokal -> dunia (ikut putaran mode potret di <Scene>)
+    const [lx, lz] = BILLBOARD_LOCAL
+    const wx = portrait ? -lz : lx
+    const wz = portrait ? lx : lz
+    // AdBillboard menaruh dasar tiang di center.y - size.y/2 + maxDim*0.01; dibalik supaya dasarnya pas di laut.
+    const maxDim = BILLBOARD_PANEL_WIDTH / 0.16
+    const baseY = -0.05
+    return { center: { x: wx, y: baseY + 0.5 - maxDim * 0.01, z: wz }, size: { x: maxDim, y: 1, z: maxDim } }
+  }, [portrait])
+  return <AdBillboard footprint={footprint} offsetXFactor={0} offsetZFactor={0} imageUrl={imageUrl ?? null} />
+}
+
+function Scene({ portrait }) {
+  return (
+    // Mode potret: putar peta 90 derajat supaya sisi panjangnya vertikal (lebih pas di layar HP).
+    <group rotation={[0, portrait ? -Math.PI / 2 : 0, 0]}>
+      <Islands />
+      {DATA.bridges.map((b, i) => (
+        <Bridge key={i} pts={b.pts} w={b.w} />
+      ))}
+      {DATA.trees.map(([x, z, d], i) => (
+        <Tree key={i} x={x} z={z} d={d} shade={i} />
+      ))}
+      {DATA.houses.map(([x, z, yaw], i) => (
+        <House key={i} x={x} z={z} yaw={yaw} />
+      ))}
+    </group>
+  )
+}
+
+// ---------- Kamera ----------
+// Pas memuat seluruh peta di area kosong (antara header & bottom nav), lalu boleh digeser/diputar/di-zoom.
+function CameraRig({ portrait }) {
+  const { camera, size, controls } = useThree()
+
+  useLayoutEffect(() => {
+    const availH = Math.max(120, size.height - TOP_INSET - BOTTOM_INSET)
+    const vfov = THREE.MathUtils.degToRad(camera.fov)
+    const aspect = size.width / size.height
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect)
+    const spanH = (portrait ? DATA.depth : DATA.width) + 4
+    const spanV = (portrait ? DATA.width : DATA.depth) + 4
+    const distW = spanH / 2 / Math.tan(hfov / 2)
+    const distV = ((spanV * Math.sin(ELEVATION) + 4) / (2 * Math.tan(vfov / 2))) * (size.height / availH)
+    const dist = Math.max(distW, distV)
+
+    // geser tampilan supaya peta berada di tengah area kosong, bukan di tengah layar penuh
+    camera.aspect = aspect
+    camera.setViewOffset(size.width, size.height, 0, -SHIFT_PX, size.width, size.height)
+    camera.updateProjectionMatrix()
+
+    camera.position.set(0, Math.sin(ELEVATION) * dist, Math.cos(ELEVATION) * dist)
+    camera.lookAt(0, 0, 0)
+    if (controls) {
+      controls.target.set(0, 0, 0)
+      controls.minDistance = 26
+      controls.maxDistance = dist * 1.35
+      controls.update()
+    }
+  }, [camera, size, portrait, controls])
+
+  return null
+}
+
+// Batasi geseran supaya peta tidak lepas dari layar.
+function PanLimit({ portrait }) {
+  const { camera, controls } = useThree()
+  const bx = ((portrait ? DATA.depth : DATA.width) / 2) * 0.8
+  const bz = ((portrait ? DATA.width : DATA.depth) / 2) * 0.8
+  useFrame(() => {
+    if (!controls) return
+    const t = controls.target
+    const nx = THREE.MathUtils.clamp(t.x, -bx, bx)
+    const nz = THREE.MathUtils.clamp(t.z, -bz, bz)
+    if (nx !== t.x || nz !== t.z) {
+      camera.position.x += nx - t.x
+      camera.position.z += nz - t.z
+      t.x = nx
+      t.z = nz
+    }
+  })
+  return null
+}
+
+export default function LpmMiniature3D({ billboard = null }) {
+  const portrait = usePortrait()
+  const hour = useHour()
+  const look = getLook(hour)
+  // Matahari/bulan menempel ke layar di pita atas (di bawah header), bergerak kiri -> kanan sesuai jam.
+  const sky = { depthK: 0.45, sizeK: 0.021, xNdc: [-0.62, 0.62], yPx: 66, humpPx: 12, shiftPx: SHIFT_PX }
+
+  return (
+    <div className="island-preview" aria-label="Miniatur peta LPM">
+      <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 1, far: 1500, position: [0, 100, 60] }}>
+        <color attach="background" args={[look.ocean]} />
+        <hemisphereLight color={look.hemi[0]} groundColor={look.hemi[1]} intensity={look.hemi[2]} />
+        <directionalLight
+          position={[26, 46, 20]}
+          color={look.dir[0]}
+          intensity={look.dir[1]}
+          castShadow
+          shadow-mapSize={[2048, 2048]}
+          shadow-camera-left={-44}
+          shadow-camera-right={44}
+          shadow-camera-top={44}
+          shadow-camera-bottom={-44}
+          shadow-camera-near={1}
+          shadow-camera-far={140}
+          shadow-bias={-0.0006}
+        />
+        <Ocean color={look.ocean} />
+        <Scene portrait={portrait} />
+        <LpmBillboard portrait={portrait} imageUrl={billboard?.imageUrl} />
+        <SkyBody kind="sun" hour={hour} portrait={portrait} screen={sky} />
+        <SkyBody kind="moon" hour={hour} portrait={portrait} screen={sky} />
+        <CameraRig portrait={portrait} />
+        <PanLimit portrait={portrait} />
+        <OrbitControls
+          makeDefault
+          enableDamping
+          dampingFactor={0.08}
+          screenSpacePanning={false}
+          minPolarAngle={0.1}
+          maxPolarAngle={1.2}
+          mouseButtons={{ LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }}
+          touches={{ ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }}
+        />
+      </Canvas>
+    </div>
+  )
+}

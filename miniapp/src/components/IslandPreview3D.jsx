@@ -51,7 +51,7 @@ const C = {
 }
 
 // ---------- Laut ----------
-function Ocean({ color }) {
+export function Ocean({ color }) {
   const geo = useMemo(() => {
     const g = new THREE.PlaneGeometry(420, 420, 110, 110)
     g.rotateX(-Math.PI / 2)
@@ -235,7 +235,7 @@ const HOUSES = [
 // hari (naik 05:00-06:30, turun & oranye 16:30-19:00), bulan di malam hari.
 // Disalin ringkas dari CelestialBody (TownMap3D.jsx) supaya file peta asli
 // tidak perlu diubah.
-function getSunPhase(t) {
+export function getSunPhase(t) {
   const ramp = (a, b, x) => THREE.MathUtils.clamp((x - a) / (b - a), 0, 1)
   let sun = 0
   if (t >= 5 && t < 6.5) sun = ramp(5, 6.5, t)
@@ -248,7 +248,7 @@ function getSunPhase(t) {
 }
 
 // Tampilan laut & cahaya per fase (warna disamakan dengan getSky() di TownWalk).
-function getLook(t) {
+export function getLook(t) {
   if (t >= 5 && t < 11) return { name: 'pagi', ocean: '#1d86cc', hemi: ['#dbeeff', '#1d5f94', 0.95], dir: ['#fff4dc', 1.5] }
   if (t >= 11 && t < 16) return { name: 'siang', ocean: '#0b78c2', hemi: ['#cfe9ff', '#1d5f94', 1.05], dir: ['#ffffff', 1.7] }
   if (t >= 16 && t < 19) return { name: 'senja', ocean: '#2b7cc0', hemi: ['#ffe2cc', '#3f5f96', 1.1], dir: ['#ffcfa6', 1.45] }
@@ -256,7 +256,7 @@ function getLook(t) {
 }
 
 // Jam sekarang (desimal, mis. 17.5 = 17:30), diperbarui tiap 30 detik.
-function useHour() {
+export function useHour() {
   const get = () => {
     const d = new Date()
     return d.getHours() + d.getMinutes() / 60
@@ -287,6 +287,7 @@ function getGlowTexture() {
   return glowTex
 }
 
+const SKY_TMP = new THREE.Vector3()
 const SUN_COLOR = new THREE.Color('#fff3c4')
 const SUNSET_COLOR = new THREE.Color('#ff7a3d')
 const MOON_COLOR = new THREE.Color('#eaf1ff')
@@ -306,9 +307,13 @@ function arcPosition(progress, portrait) {
 
 // Satu benda langit: kind 'sun' (hanya siang hari) atau 'moon' (hanya malam hari).
 // Muncul/menghilang lewat crossfade di jam transisi (bukan tiba-tiba).
-function SkyBody({ kind, hour, portrait }) {
+// `screen` (opsional): tempel ke LAYAR, bukan dunia -> dipakai peta besar yang memenuhi layar (LPM),
+// supaya matahari/bulan tetap kelihatan di pita atas walau kamera digeser/diputar.
+//   { depthK, sizeK, xNdc: [kiri, kanan], yPx, humpPx, shiftPx }
+export function SkyBody({ kind, hour, portrait, screen = null }) {
   const isSun = kind === 'sun'
-  const radius = isSun ? 2.6 : 2.0
+  const radius = screen ? (isSun ? 1 : 0.77) : isSun ? 2.6 : 2.0
+  const groupRef = useRef()
   const spinRef = useRef()
   const glowRef = useRef()
   const glowMatRef = useRef()
@@ -325,8 +330,20 @@ function SkyBody({ kind, hour, portrait }) {
   const color = isSun ? SUN_COLOR.clone().lerp(SUNSET_COLOR, sunset) : MOON_COLOR
   const glow = isSun ? color : MOON_GLOW
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock, camera, size }) => {
     const t = clock.elapsedTime
+    if (screen && groupRef.current) {
+      const depth = camera.position.length() * screen.depthK
+      const th = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)
+      const p = THREE.MathUtils.clamp(progress, 0, 1)
+      const ndcX = THREE.MathUtils.lerp(screen.xNdc[0], screen.xNdc[1], p)
+      // yPx dihitung dari atas layar; kamera punya view offset (shiftPx) yang menggeser isi ke bawah
+      const ndcY = 1 - (2 * (screen.yPx - screen.humpPx * Math.sin(p * Math.PI) - screen.shiftPx)) / size.height
+      SKY_TMP.set(ndcX * depth * th * camera.aspect, ndcY * depth * th, -depth)
+      camera.localToWorld(SKY_TMP)
+      groupRef.current.position.copy(SKY_TMP)
+      groupRef.current.scale.setScalar(depth * screen.sizeK)
+    }
     if (spinRef.current) spinRef.current.rotation.y = t * 0.05
     if (bodyMatRef.current) bodyMatRef.current.opacity = strength
     if (glowMatRef.current) glowMatRef.current.opacity = 0.9 * strength
@@ -335,7 +352,7 @@ function SkyBody({ kind, hour, portrait }) {
   })
 
   return (
-    <group position={position} visible={strength > 0.01}>
+    <group ref={groupRef} position={screen ? undefined : position} visible={strength > 0.01}>
       <sprite ref={glowRef} renderOrder={0}>
         <spriteMaterial ref={glowMatRef} color={glow} map={glowTexture} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} />
       </sprite>
@@ -504,7 +521,7 @@ function CameraRig({ portrait, zoomed }) {
   return null
 }
 
-function usePortrait() {
+export function usePortrait() {
   const get = () => typeof window !== 'undefined' && window.innerHeight > window.innerWidth
   const [portrait, setPortrait] = useState(get)
   useEffect(() => {
