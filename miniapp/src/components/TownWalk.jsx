@@ -46,6 +46,7 @@ import {
 } from '../lib/havenSeatUx'
 import { collectCullables, updateCullables, revealQueued, primeCullables } from '../lib/lpmPerf'
 import { raiseTrees } from '../lib/treeRaise'
+import { resolveTeleportSpawn } from '../lib/teleport'
 import {
   lockTelegramSwipe,
   unlockTelegramSwipe,
@@ -1361,7 +1362,7 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
   return null
 }
 
-function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear }) {
+function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, teleportTarget, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear }) {
   const { scene } = useGLTF(modelUrl)
   const cached = useMemo(() => getWalkCache(scene, modelUrl), [scene, modelUrl])
   const { built, world } = cached
@@ -1375,9 +1376,24 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
   // dicoba; keluar rumah tetap balik ke titik keluar (spawnOverride).
   // Search bar bangunan TIDAK ada di mode Jelajahi: dia hanya tampil di
   // preview peta (App.jsx), sesuai instruksi user 22 Des 2026.
+  // Teleport dari search preview peta (App.jsx): spawn di depan gedung/
+  // rumah yang dipilih. Keluar rumah (spawnOverride) tetap menang.
+  const teleportSpawn = useMemo(
+    () =>
+      teleportTarget
+        ? resolveTeleportSpawn({
+            buildingKey: teleportTarget.buildingKey,
+            havenSpawn: built.root.userData.havenSpawn,
+            bankSpawn: built.root.userData.bankSpawn,
+            visit: built.data.visit,
+            world,
+          })
+        : null,
+    [teleportTarget, built, world]
+  )
   const spawn = useMemo(
-    () => spawnOverride || built.root.userData.havenSpawn || world.findSpawn(),
-    [world, spawnOverride, built]
+    () => spawnOverride || teleportSpawn || built.root.userData.havenSpawn || world.findSpawn(),
+    [world, spawnOverride, teleportSpawn, built]
   )
   const span = mapSpan(world)
   const isLpm = !!built.root.userData.havenSpawn
@@ -1763,7 +1779,7 @@ function WalkControls({ inputRef, minPitch = CAM_MIN_PITCH, maxPitch = CAM_MAX_P
 // ---------------------------------------------------------------------------
 // Komponen utama
 // ---------------------------------------------------------------------------
-export default function TownWalk({ mapKey, mapName, modelUrl, character, citizenId, initialEquippedItemId, onExit, onChangeMap }) {
+export default function TownWalk({ mapKey, mapName, modelUrl, character, citizenId, initialEquippedItemId, teleportTarget, onExit, onChangeMap }) {
   const inputRef = useRef(null)
   if (!inputRef.current) {
     inputRef.current = {
@@ -2296,6 +2312,7 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
               enterableNumbers={mapDef?.enterableNumbers}
               onNearHouse={setNearHouse}
               spawnOverride={returnSpot}
+              teleportTarget={mapKey === 'lpm' ? teleportTarget : null}
               doorRt={doorRt}
               onNearDoor={setNearDoor}
               seatRef={mapKey === 'lpm' ? seatRef.current : null}

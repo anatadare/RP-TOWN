@@ -227,6 +227,11 @@ export default function App() {
   // Permintaan "fokus ke bangunan X" dari search bar -> dikirim ke TownMap3D
   // buat nge-zoom kamera. `nonce` supaya bangunan yang sama bisa dipilih ulang.
   const [focusRequest, setFocusRequest] = useState(null)
+  // Hasil search preview LPM yang dipilih: kamera preview fokus ke sana,
+  // lalu kartu "Teleport ke sini" muncul. Teleport beneran baru jalan
+  // setelah tombol itu ditekan (tidak kaget langsung pindah).
+  const [searchPick, setSearchPick] = useState(null)
+  const [teleportTarget, setTeleportTarget] = useState(null)
 
   const phase = useMemo(getWorldPhase, [])
   const activeMap = useMemo(() => getMapByKey(activeMapKey), [activeMapKey])
@@ -289,14 +294,25 @@ export default function App() {
   // Reset hasil fokus search tiap ganti peta (bangunan lama sudah gak relevan)
   useEffect(() => {
     setFocusRequest(null)
+    setSearchPick(null)
+    setTeleportTarget(null)
   }, [activeMapKey])
 
   function handleSelectBuildingFromSearch(entry) {
     hapticSelect()
     setFocusRequest({ buildingKey: entry.buildingKey, nonce: Date.now() })
+    // Teleport search hanya untuk preview LPM; peta lain perilaku lama.
+    setSearchPick(activeMapKey === 'lpm' ? entry : null)
     if (entry.room) {
       handleOpenRoom(entry.room)
     }
+  }
+
+  function handleTeleportToSearchPick() {
+    if (!searchPick) return
+    hapticSuccess()
+    setTeleportTarget({ buildingKey: searchPick.buildingKey, name: searchPick.name, nonce: Date.now() })
+    setScreen('walk')
   }
 
   // Dipakai polling berkala DAN dipanggil manual abis admin assign/bikin room baru,
@@ -514,6 +530,7 @@ export default function App() {
         modelUrl={activeMap.modelUrl}
         character={walkCharacter}
         citizenId={citizen?.id}
+        teleportTarget={teleportTarget}
         initialEquippedItemId={citizen?.equipped_item_id}
         onExit={() => {
           hapticSelect()
@@ -542,6 +559,7 @@ export default function App() {
                 className="explore-fab"
                 onClick={() => {
                   hapticSelect()
+                  setTeleportTarget(null)
                   setScreen('walk')
                 }}
               >
@@ -575,6 +593,27 @@ export default function App() {
             showPopulation={!lpmMiniature}
             onSelectBuilding={handleSelectBuildingFromSearch}
           />}
+
+          {lpmMiniature && searchPick && (
+            <div className="teleport-card" role="dialog" aria-label={`Teleport ke ${searchPick.name}`}>
+              <span className="teleport-card-emoji">{searchPick.emoji}</span>
+              <span className="teleport-card-info">
+                <span className="teleport-card-name">{searchPick.name}</span>
+                <span className="teleport-card-sub">{searchPick.sub || 'Bangunan LPM'}</span>
+              </span>
+              <button type="button" className="teleport-card-btn" onClick={handleTeleportToSearchPick}>
+                Teleport ke sini
+              </button>
+              <button
+                type="button"
+                className="teleport-card-close"
+                aria-label="Tutup kartu teleport"
+                onClick={() => setSearchPick(null)}
+              >
+                ✕
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -597,6 +636,7 @@ export default function App() {
           activeMap={activeMap}
           onExplore={() => {
             hapticSelect()
+            setTeleportTarget(null)
             setScreen('walk')
           }}
           onOpenSettings={() => {
