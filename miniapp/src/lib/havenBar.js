@@ -220,6 +220,8 @@ let PARENT=root;
 // bertumpuk dan keliling biliar bebas.
 const SEATS = []
 const FURNITURE = []
+const MENU_TABLES = []
+let menuSeq = 0
 let seatSeq = 0
 function registerFurniture(label, x, z, w, d, yBase = 0, ry = 0) {
   const c = Math.abs(Math.cos(ry || 0)), sn = Math.abs(Math.sin(ry || 0))
@@ -247,6 +249,39 @@ function addSeat(label, type, x, y, z, ry, seatH, exitRy = ry, exitDist = 0.9, o
 function rotatedOffset(x, z, ry, ox, oz) {
   const c = Math.cos(ry || 0), sn = Math.sin(ry || 0)
   return [x + ox * c + oz * sn, z - ox * sn + oz * c]
+}
+// Buku menu 3D di semua meja pelanggan (user 23 Des 2026): sampul
+// burgundy bertuliskan MENU, geometri/material/tekstur bersama biar
+// ringan di HP mid-end. Meja biliar TIDAK diberi buku. Klik meja di
+// TownWalk menyembunyikan buku meja itu dan menganimasikan buku pegang
+// ke tangan karakter; meja lain bukunya tetap ada.
+const menuCoverTex = canvasTex(256,340,(g,w,h)=>{
+  g.fillStyle='#380d18'; g.fillRect(0,0,w,h);
+  g.strokeStyle='#c9a24d'; g.lineWidth=6; g.strokeRect(14,14,w-28,h-28);
+  g.fillStyle='#c9a24d'; g.textAlign='center';
+  g.font='700 44px Arial, sans-serif'; g.fillText('MENU',w/2,120);
+  g.font='700 25px Arial, sans-serif'; g.fillText('THE HAVEN',w/2,175);
+  g.font='400 21px Arial, sans-serif'; g.fillText('BAR & LOUNGE',w/2,212);
+  g.beginPath(); g.moveTo(58,252); g.lineTo(w-58,252); g.stroke();
+},1,1);
+const menuCoverMat = new THREE.MeshStandardMaterial({color:0x380d18, roughness:.65});
+const menuPagesMat = new THREE.MeshStandardMaterial({color:0xf2e7cf, roughness:.9});
+const menuTopMat = new THREE.MeshStandardMaterial({map:menuCoverTex, roughness:.65});
+const menuCoverGeo = new THREE.BoxGeometry(0.34,0.035,0.46);
+const menuPagesGeo = new THREE.BoxGeometry(0.315,0.026,0.435);
+const menuTopGeo = new THREE.PlaneGeometry(0.34,0.46);
+function addMenuBook(parent,label,lx,ly,lz,ry,mx,my,mz,floorY){
+  const id = `haven-menu-${++menuSeq}`;
+  const g = new THREE.Group();
+  g.position.set(lx,ly,lz); g.rotation.y = ry || 0;
+  g.name = 'HavenMenuBook'; g.userData.havenMenuBookId = id;
+  const cover = new THREE.Mesh(menuCoverGeo, menuCoverMat); cover.castShadow = true; g.add(cover);
+  const pages = new THREE.Mesh(menuPagesGeo, menuPagesMat); pages.position.set(0.012,0.004,0); g.add(pages);
+  const top = new THREE.Mesh(menuTopGeo, menuTopMat);
+  top.rotation.x = -Math.PI/2; top.position.y = 0.019; g.add(top);
+  (parent || PARENT).add(g);
+  MENU_TABLES.push({ id, label, x: mx, y: my, z: mz, ry: ry || 0, floorY });
+  return g;
 }
 function box(w,h,d,mat,x,y,z,parent){
   const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
@@ -659,6 +694,7 @@ function tableSet(x,y,z,ry,parent,label='Meja dan kursi'){
   const g=new THREE.Group(); g.position.set(x,y,z); g.rotation.y=ry||0; (parent||root).add(g);
   registerFurniture(label,x,z,2.02,2.02,y,ry||0);
   box(1.05,0.07,1.05,M.tableTop,0,0.74,0,g);
+  addMenuBook(g,label,0,0.795,0,0.18,x,y+0.795,z,y);
   box(0.09,0.74,0.09,M.steel,0,0.37,0,g);
   [[-0.78,0,Math.PI/2],[0.78,0,-Math.PI/2],[0,-0.78,0],[0,0.78,Math.PI]].forEach(c=>{
     const ch=new THREE.Group(); ch.position.set(c[0],0,c[1]); ch.rotation.y=c[2]; g.add(ch);
@@ -722,6 +758,7 @@ PARENT=gUpper;
   t.position.set(x,L2Y+1.06,6.15); t.castShadow=true; gUpper.add(t);
   box(0.07,1.06,0.07,M.steel,x,L2Y+0.53,6.15);
   registerFurniture('Meja tinggi balkon',x,6.15,0.9,0.9,L2Y,0);
+  addMenuBook(gUpper,'Meja tinggi balkon',x,L2Y+1.11,6.15,0.15,x,L2Y+1.11,6.15,L2Y);
   stool(x-0.68,L2Y,6.15,gUpper,Math.PI/2,-Math.PI/2,'Stool balkon');
   stool(x+0.68,L2Y,6.15,gUpper,-Math.PI/2,Math.PI/2,'Stool balkon');
 });
@@ -855,6 +892,7 @@ for(let i=0;i<6;i++) stool(-3.9+i*1.12,0.12,3.15,gIn1,Math.PI,0,'Stool bar lanta
   ibox(0.98,0.06,1.5,M.tableTop,-8.95,0.78,z);
   ibox(0.09,0.66,0.09,M.steel,-8.95,0.45,z);
   registerFurniture('Booth lantai 1',-9.35,z,1.75,1.72,0.12,0);
+  addMenuBook(gIn1,'Meja booth lantai 1',-8.95,0.83,z,0.12,-8.95,0.83,z,0.12);
   [-0.42,0.42].forEach(oz=>{
     addSeat('Bangku booth lantai 1','sofa',-9.85,0.12,z+oz,Math.PI/2,0.62,
       Math.atan2(2.4,-oz),Math.hypot(2.4,oz),
@@ -869,6 +907,7 @@ sofaIn(gIn1,-8.2,0.12,6.7,Math.PI,2.8,M.burgundy,'Sofa lounge lantai 1',1.5);
 sofaIn(gIn1,-9.75,0.12,5.35,Math.PI/2,1.6,M.burgundy,'Sofa lounge lantai 1',2.0);
 ibox(1.15,0.07,0.62,M.tableTop,-8.35,0.48,5.65); ibox(0.08,0.36,0.08,M.steel,-8.35,0.3,5.65);
 registerFurniture('Meja kopi lounge lantai 1',-8.35,5.65,1.15,0.62,0.12,0);
+addMenuBook(gIn1,'Meja kopi lounge lantai 1',-8.35,0.535,5.65,-0.1,-8.35,0.535,5.65,0.12);
 // meja bundar + meja tinggi sisi timur
 tableSet(5.9,0.12,0,0,gIn1,'Meja lantai 1 timur');
 tableSet(5.9,0.12,2.85,0,gIn1,'Meja lantai 1 timur');
@@ -876,6 +915,7 @@ tableSet(5.9,0.12,2.85,0,gIn1,'Meja lantai 1 timur');
   cyl(0.44,0.44,0.06,M.tableTop,p[0],1.12,p[1],gIn1,18);
   ibox(0.07,1.0,0.07,M.steel,p[0],0.62,p[1]);
   registerFurniture('Meja tinggi lantai 1',p[0],p[1],0.9,0.9,0.12,0);
+  addMenuBook(gIn1,'Meja tinggi lantai 1',p[0],1.17,p[1],0.2,p[0],1.17,p[1],0.12);
   stool(p[0]-0.68,0.12,p[1],gIn1,Math.PI/2,-Math.PI/2,'Stool meja tinggi lantai 1');
   stool(p[0]+0.68,0.12,p[1],gIn1,-Math.PI/2,Math.PI/2,'Stool meja tinggi lantai 1');
 });
@@ -1088,10 +1128,12 @@ sofaIn(gIn2,0.05,L2Y,1.15,Math.PI/2,2.9,M.burgundy,'Sofa VIP selatan',2.2);
 sofaIn(gIn2,1.55,L2Y,3.15,Math.PI,2.8,M.burgundy,'Sofa VIP selatan',1.5);
 ibox(1.15,0.07,0.62,M.tableTop,1.35,L2Y+0.44,1.15); ibox(0.08,0.4,0.08,M.steel,1.35,L2Y+0.22,1.15);
 registerFurniture('Meja kopi VIP selatan',1.35,1.15,1.15,0.62,L2Y,0);
+addMenuBook(gIn2,'Meja kopi VIP selatan',1.35,L2Y+0.495,1.15,0.1,1.35,L2Y+0.495,1.15,L2Y);
 sofaIn(gIn2,0.05,L2Y,-2.75,Math.PI/2,2.7,M.burgundy,'Sofa VIP utara',2.2);
 sofaIn(gIn2,1.45,L2Y,-4.65,0,2.6,M.burgundy,'Sofa VIP utara',1.35);
 ibox(1.05,0.07,0.58,M.tableTop,1.3,L2Y+0.44,-2.75); ibox(0.08,0.4,0.08,M.steel,1.3,L2Y+0.22,-2.75);
 registerFurniture('Meja kopi VIP utara',1.3,-2.75,1.05,0.58,L2Y,0);
+addMenuBook(gIn2,'Meja kopi VIP utara',1.3,L2Y+0.495,-2.75,-0.12,1.3,L2Y+0.495,-2.75,L2Y);
 // mini bar VIP timur + rak botol dinding timur + stool
 counter2(0.65,3.2,7.95,-0.7);
 registerFurniture('Mini bar VIP',7.95,-0.7,0.9,3.45,L2Y,0);
@@ -1105,6 +1147,7 @@ neonSign(neonTex([{text:'MINI BAR',size:84,y:88,color:'#ffb46b'}],768,180),1.6,0
   cyl(0.44,0.44,0.06,M.tableTop,p[0],L2Y+1.06,p[1],gIn2,18);
   ibox(0.07,1.02,0.07,M.steel,p[0],L2Y+0.53,p[1]);
   registerFurniture('Meja koktail VIP',p[0],p[1],0.9,0.9,L2Y,0);
+  addMenuBook(gIn2,'Meja koktail VIP',p[0],L2Y+1.11,p[1],0.18,p[0],L2Y+1.11,p[1],L2Y);
   stool(p[0]-0.68,L2Y,p[1],gIn2,Math.PI/2,-Math.PI/2,'Stool koktail VIP');
   stool(p[0]+0.68,L2Y,p[1],gIn2,-Math.PI/2,Math.PI/2,'Stool koktail VIP');
 });
@@ -1153,7 +1196,7 @@ addIntLight(0xc44dff,6.75,4.35,-2.6,0.35,1.0,11,gIn1);
 addIntLight(0xffc98a,4.2,L2Y+4.1,-0.7,0.3,1.05,16,gIn2);
 addIntLight(0x39c8ff,4.7,L2Y+2.4,-5.2,0.18,0.65,9,gIn2);
 buildBottles();
-  return { root, doors: DOORS, seats: SEATS, furniture: FURNITURE }
+  return { root, doors: DOORS, seats: SEATS, furniture: FURNITURE, menuTables: MENU_TABLES }
 }
 
 // ---- collider & lantai pijak (koordinat model, anak root yang ter-skala) ----
@@ -1283,7 +1326,7 @@ export function addHavenBar(scene) {
     facility.traverse((o) => { if (o.isMesh) o.userData.replaced = true })
     scene.userData.havenReplacedFacility = 'TPX_Buildings_F12'
   }
-  const { root, doors, seats, furniture } = buildHavenModel()
+  const { root, doors, seats, furniture, menuTables } = buildHavenModel()
   addHavenCollision(root, furniture)
   root.traverse((o) => {
     if (o.isMesh && o.name !== 'HavenTabrak' && o.name !== 'HavenLantai') o.userData.noCollide = true
@@ -1358,6 +1401,13 @@ export function addHavenBar(scene) {
     }
   })
   scene.userData.havenFurniture = furniture
+  // Meja menu dunia: posisi buku di atas meja + lantai mejanya, buat
+  // klik meja dan animasi buku ke tangan di TownWalk.
+  scene.userData.havenMenuTables = menuTables.map((t) => {
+    const [x, y, z] = toWorld(t.x, t.y, t.z)
+    const [, floorY] = toWorld(t.x, t.floorY, t.z)
+    return { id: t.id, label: t.label, x, y, z, floorY }
+  })
   scene.userData.havenLayout = HAVEN_LAYOUT
   scene.userData.havenBar = true
   scene.userData.havenReplaced = replaced
@@ -1399,4 +1449,19 @@ export function updateHavenDoors(doors, pos, dt) {
       d.leaf.position.z = d.closedZ + d.slideZ * e
     }
   })
+}
+
+export function collectHavenMenuTables(root) {
+  return root?.userData?.havenMenuTables || []
+}
+
+// Sembunyikan/tampilkan lagi buku fisik di satu meja (selama buku itu
+// dipegang karakter, buku di mejanya tidak boleh dobel).
+export function setHavenMenuBookVisible(root, id, visible) {
+  if (!root || !id) return false
+  let found = false
+  root.traverse((o) => {
+    if (o.userData?.havenMenuBookId === id) { o.visible = visible; found = true }
+  })
+  return found
 }

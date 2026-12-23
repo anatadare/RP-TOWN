@@ -33,7 +33,8 @@ import { addPantaiHouses, pantaiBackdropTransform } from '../lib/pantaiHouses'
 import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
-import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors } from '../lib/havenBar'
+import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors, collectHavenMenuTables, setHavenMenuBookVisible } from '../lib/havenBar'
+import { HAVEN_DRINKS, HAVEN_DRINK_CATS, pickMenuTableFromTap, nearestMenuTable, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose } from '../lib/havenMenu'
 import { addBank, collectBankDoors, collectBankSeats, collectBankInteract, updateBankDoors, pickBankInteractFromTap, nearestBankInteract } from '../lib/bank'
 import {
   SEATED_CAM_TARGET_LIFT,
@@ -472,7 +473,7 @@ function prepareWalkScene(scene, waterDrop = 0, interiorPlan = null, landExpand 
 // Karakter + fisika + kamera. Semua di satu useFrame supaya urutannya pasti:
 // input -> fisika -> posisi model -> animasi -> kamera.
 // ---------------------------------------------------------------------------
-function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies, onReady, equippedPhone, phoneFoldT, camPreset, seatRef = null, onSeatChange = null }) {
+function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies, onReady, equippedPhone, phoneFoldT, camPreset, seatRef = null, onSeatChange = null, menuRef = null }) {
   const { scene: charScene, animations } = useGLTF(character.modelUrl)
   const { camera } = useThree()
 
@@ -610,6 +611,10 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     // ---- input -> fisika ----------------------------------------------------
     let mx = inp.joyX + inp.kbX
     let my = inp.joyY + inp.kbY
+    // Buku menu lagi dipegang: karakter diam (tidak jalan, tidak berdiri
+    // otomatis dari duduk) sampai panel ditutup dan buku balik ke meja.
+    const menuActive = !!menuRef?.anim && menuRef.anim.phase !== 'closed'
+    if (menuActive) { mx = 0; my = 0; inp.jump = false }
     const len = Math.hypot(mx, my)
     if (len > 1) {
       mx /= len
@@ -691,6 +696,16 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       p.speed = 0
       p.vy = 0
       p.grounded = true
+    }
+
+    // Berdiri dekat meja lalu buka menu: badan menghadap meja/bukunya.
+    if (menuActive && !s.seated && menuRef.anim.table) {
+      const t = menuRef.anim.table
+      const wantYaw = Math.atan2(t.x - p.x, t.z - p.z)
+      let d = (wantYaw - p.yaw) % (Math.PI * 2)
+      if (d > Math.PI) d -= Math.PI * 2
+      else if (d < -Math.PI) d += Math.PI * 2
+      p.yaw += d * (1 - Math.exp(-8 * delta))
     }
 
     // Mode kamera HP RP: kalau karakter diam, badannya pelan-pelan nengok ke
@@ -817,7 +832,7 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       camera.updateProjectionMatrix()
     }
     model.visible = rpFacing !== 'back'
-    if (phoneGroupRef.current) phoneGroupRef.current.visible = !rpFacing
+    if (phoneGroupRef.current) phoneGroupRef.current.visible = !rpFacing && !menuActive
     if (rpFacing === 'back') {
       const eyeY = p.y + PLAYER.height * 0.92
       const fx = -Math.sin(inp.yaw), fz = -Math.cos(inp.yaw)
@@ -1312,32 +1327,52 @@ function DistanceCuller({ root, selfRef, spawn }) {
 // karakter dalam jangkauan (lib/havenSeatUx.js). Klik di tempat lain
 // menutup popup, menjauh dari furniture juga menutupnya. seatRef.near
 // tetap diisi diam-diam 5x/detik buat jalan pintas keyboard E/F.
-function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, onBankNear }) {
+function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef = null, onMenuOpen = null, onMenuNear = null }) {
   const seats = useMemo(() => [...collectHavenSeats(root), ...collectBankSeats(root)], [root])
   const bankPoints = useMemo(() => collectBankInteract(root), [root])
+  const menuTables = useMemo(() => collectHavenMenuTables(root), [root])
+  useEffect(() => {
+    if (menuRef) menuRef.hideBook = (id) => setHavenMenuBookVisible(root, id, false)
+  }, [root, menuRef])
   const camera = useThree((s) => s.camera)
   const state = useRef({ acc: 0 })
   useEffect(() => {
     seatRef.tap = (ndcX, ndcY) => {
-      if (seatRef.seated) return null
+      if (menuRef?.anim && menuRef.anim.phase !== 'closed') return null
       const me = selfRef.current
       const dir = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera).sub(camera.position).normalize()
-      const bankPick = pickBankInteractFromTap(bankPoints, me, camera.position, dir)
-      if (bankPick) {
-        if (onSeatUi) onSeatUi(null)
-        if (onBankInteract) onBankInteract(bankPick)
-        return bankPick
+      if (!seatRef.seated) {
+        const bankPick = pickBankInteractFromTap(bankPoints, me, camera.position, dir)
+        if (bankPick) {
+          if (onSeatUi) onSeatUi(null)
+          if (onBankInteract) onBankInteract(bankPick)
+          return bankPick
+        }
       }
-      const pick = pickSeatFromTap(seats, me, camera.position, dir)
-      if (onSeatUi) onSeatUi(pick ? { near: pick } : null)
-      return pick
+      // Klik meja = menu buku, klik kursi = popup duduk. Kalau sinar tap
+      // kena dua-duanya, yang sinarnya paling tepat yang menang. Saat
+      // duduk, klik meja tetap membuka menu (kursi tidak diproses).
+      const menuPick = pickMenuTableFromTap(menuTables, me, camera.position, dir)
+      const seatPick = seatRef.seated ? null : pickSeatFromTap(seats, me, camera.position, dir)
+      const seatRay = seatPick
+        ? rayDistanceToPoint({ x: seatPick.x, y: seatPick.y + 0.55, z: seatPick.z }, camera.position, dir).rayDist
+        : Infinity
+      if (menuPick && menuPick.rayDist <= seatRay) {
+        if (onSeatUi) onSeatUi(null)
+        setHavenMenuBookVisible(root, menuPick.table.id, false)
+        if (onMenuOpen) onMenuOpen(menuPick.table)
+        return menuPick.table
+      }
+      if (onSeatUi) onSeatUi(seatPick ? { near: seatPick } : null)
+      return seatPick
     }
     return () => {
       seatRef.tap = null
       seatRef.near = null
       if (onSeatUi) onSeatUi(null)
+      if (onMenuNear) onMenuNear(null)
     }
-  }, [seats, bankPoints, camera, selfRef, seatRef, onSeatUi, onBankInteract])
+  }, [seats, bankPoints, menuTables, root, camera, selfRef, seatRef, onSeatUi, onBankInteract, menuRef, onMenuOpen, onMenuNear])
   useFrame((_, delta) => {
     state.current.acc += delta
     if (state.current.acc < 0.2) return
@@ -1353,6 +1388,10 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
     }
     seatRef.near = best
     if (onBankNear) onBankNear(seatRef.seated ? null : nearestBankInteract(bankPoints, me))
+    if (onMenuNear) {
+      const menuActive = menuRef?.anim && menuRef.anim.phase !== 'closed'
+      onMenuNear(menuActive ? null : nearestMenuTable(menuTables, me))
+    }
     const popup = seatRef.popup
     if (popup && (seatRef.seated || Math.abs(me.y - popup.floorY) > 1.3 ||
       Math.hypot(me.x - popup.x, me.z - popup.z) > SEAT_POPUP_KEEP_DIST)) {
@@ -1362,7 +1401,100 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
   return null
 }
 
-function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, teleportTarget, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear }) {
+
+// Buku menu yang dipegang karakter: beranimasi dari meja ke depan
+// karakter sambil membuka (lib/havenMenu.js), panel minuman baru tampil
+// setelah animasi selesai. Menutup panel menganimasikan buku balik ke
+// meja, lalu buku fisik di meja ditampilkan lagi (tidak dobel).
+function HavenHeldBook({ root, menuRef, selfRef, seatRef, onPanelReady, onClosed }) {
+  const groupRef = useRef(null)
+  const leftRef = useRef(null)
+  const rightRef = useRef(null)
+  const lastPhase = useRef('closed')
+  const pageTex = useMemo(() => {
+    const c = document.createElement('canvas')
+    c.width = 256; c.height = 340
+    const g = c.getContext('2d')
+    g.fillStyle = '#f7efdb'; g.fillRect(0, 0, 256, 340)
+    g.fillStyle = '#380d18'; g.textAlign = 'center'
+    g.font = '700 34px Arial, sans-serif'; g.fillText('MENU', 128, 52)
+    const cols = ['#d98a1d', '#e23b57', '#5fa84e', '#1d7fd1', '#6e1226', '#f08a1d']
+    for (let i = 0; i < 6; i++) {
+      const y = 92 + i * 40
+      g.fillStyle = cols[i]; g.beginPath(); g.arc(42, y - 8, 13, 0, Math.PI * 2); g.fill()
+      g.fillStyle = 'rgba(56,13,24,.75)'; g.fillRect(68, y - 16, 118, 9)
+      g.fillStyle = 'rgba(56,13,24,.4)'; g.fillRect(68, y - 2, 88, 7)
+      g.fillStyle = '#8a6238'; g.fillRect(202, y - 16, 34, 9)
+    }
+    const t = new THREE.CanvasTexture(c)
+    t.colorSpace = THREE.SRGBColorSpace
+    return t
+  }, [])
+  useEffect(() => () => {
+    // Keluar mode Jelajahi di tengah menu: buku meja jangan hilang.
+    const table = menuRef?.anim?.table
+    if (table) setHavenMenuBookVisible(root, table.id, true)
+  }, [root, menuRef])
+  useFrame((_, delta) => {
+    const anim = menuRef?.anim
+    const group = groupRef.current
+    if (!anim || !group) return
+    const table = anim.table
+    stepMenuAnim(anim, Math.min(delta, 0.05))
+    if (anim.phase === 'open' && lastPhase.current === 'opening' && onPanelReady) onPanelReady()
+    if (anim.phase === 'closed' && lastPhase.current === 'closing') {
+      if (table) setHavenMenuBookVisible(root, table.id, true)
+      if (onClosed) onClosed()
+    }
+    lastPhase.current = anim.phase
+    if (anim.phase === 'closed' || !table) { group.visible = false; return }
+    const me = selfRef.current
+    if (!me?.ready) { group.visible = false; return }
+    const pose = menuBookPose(table, me, !!seatRef?.seated, menuAnimProgress(anim))
+    group.visible = true
+    group.position.set(pose.x, pose.y, pose.z)
+    group.rotation.order = 'YXZ'
+    group.rotation.y = pose.yaw
+    group.rotation.x = pose.tilt
+    const wing = pose.open * 0.42
+    if (leftRef.current) leftRef.current.rotation.y = wing
+    if (rightRef.current) rightRef.current.rotation.y = -wing
+    const sx = 0.55 + pose.open * 0.45
+    group.scale.set(sx, 1, 1)
+  })
+  const pageMat = <meshStandardMaterial map={pageTex} roughness={0.9} />
+  const coverMat = <meshStandardMaterial color="#380d18" roughness={0.65} />
+  return (
+    <group ref={groupRef} visible={false}>
+      <group ref={leftRef}>
+        <mesh position={[-0.17, 0, -0.014]}>
+          <boxGeometry args={[0.35, 0.47, 0.016]} />
+          {coverMat}
+        </mesh>
+        <mesh position={[-0.165, 0, 0.002]}>
+          <planeGeometry args={[0.32, 0.44]} />
+          {pageMat}
+        </mesh>
+      </group>
+      <group ref={rightRef}>
+        <mesh position={[0.17, 0, -0.014]}>
+          <boxGeometry args={[0.35, 0.47, 0.016]} />
+          {coverMat}
+        </mesh>
+        <mesh position={[0.165, 0, 0.002]}>
+          <planeGeometry args={[0.32, 0.44]} />
+          {pageMat}
+        </mesh>
+      </group>
+      <mesh position={[0, 0, -0.02]}>
+        <boxGeometry args={[0.045, 0.47, 0.03]} />
+        <meshStandardMaterial color="#c9a24d" roughness={0.4} metalness={0.6} />
+      </mesh>
+    </group>
+  )
+}
+
+function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, teleportTarget, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef, onMenuOpen, onMenuNear, onMenuPanelReady, onMenuClosed }) {
   const { scene } = useGLTF(modelUrl)
   const cached = useMemo(() => getWalkCache(scene, modelUrl), [scene, modelUrl])
   const { built, world } = cached
@@ -1418,6 +1550,7 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         phoneFoldT={phoneFoldT}
         seatRef={seatRef}
         onSeatChange={onSeatUi}
+        menuRef={menuRef}
       />
       <RemotePlayers peersRef={net.peersRef} peerIds={net.peerIds} selfRef={selfRef} bubblesRef={net.bubblesRef} world={world} />
       {enterable && <NearHouseWatcher buildings={visitBuildings} selfRef={selfRef} onNear={onNearHouse} />}
@@ -1425,7 +1558,8 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         <DoorSystem doors={built.data.doors} root={built.root} world={world} selfRef={selfRef} doorRt={doorRt} onNear={onNearDoor} />
       )}
       <HavenDoorAnimator root={built.root} selfRef={selfRef} />
-      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} onBankInteract={onBankInteract} onBankNear={onBankNear} />}
+      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} onBankInteract={onBankInteract} onBankNear={onBankNear} menuRef={menuRef} onMenuOpen={onMenuOpen} onMenuNear={onMenuNear} />}
+      {menuRef && <HavenHeldBook root={built.root} menuRef={menuRef} selfRef={selfRef} seatRef={seatRef} onPanelReady={onMenuPanelReady} onClosed={onMenuClosed} />}
       {isLpm && <DistanceCuller root={built.root} selfRef={selfRef} spawn={spawn} />}
     </>
   )
@@ -1777,6 +1911,71 @@ function WalkControls({ inputRef, minPitch = CAM_MIN_PITCH, maxPitch = CAM_MAX_P
 }
 
 // ---------------------------------------------------------------------------
+
+// Gambar minuman prosedural (user 23 Des 2026: panel beserta gambarnya):
+// gelas + warna minuman + hiasan digambar SVG, beda tiap minuman,
+// tanpa aset eksternal dan ringan buat HP.
+function DrinkImage({ drink }) {
+  const v = drink.visual
+  const gid = `drink-${drink.id}`
+  const liquid = `url(#${gid})`
+  const glassStroke = 'rgba(234,246,255,.75)'
+  const straw = v.straw ? <line x1="40" y1="6" x2="34" y2="30" stroke="#e23b57" strokeWidth="3.4" strokeLinecap="round" /> : null
+  const ice = v.garnish === 'ice' ? (
+    <g fill="rgba(255,255,255,.75)"><rect x="24" y="26" width="9" height="9" rx="2" transform="rotate(14 28 30)" /><rect x="35" y="34" width="8" height="8" rx="2" transform="rotate(-12 39 38)" /></g>
+  ) : null
+  const garnish = {
+    cherry: <g><path d="M42 18 Q46 8 52 7" fill="none" stroke="#4e7d3a" strokeWidth="2" /><circle cx="42" cy="20" r="5.5" fill="#c2183f" /></g>,
+    citrus: <g><circle cx="45" cy="17" r="8" fill="#ffb03a" stroke="#f08a1d" strokeWidth="2.4" /><path d="M45 9 V25 M37 17 H53 M39.5 11.5 L50.5 22.5 M50.5 11.5 L39.5 22.5" stroke="#ffe6b0" strokeWidth="1.6" /></g>,
+    mint: <g fill="#3f9e4d"><ellipse cx="43" cy="14" rx="4" ry="8" transform="rotate(28 43 14)" /><ellipse cx="50" cy="17" rx="4" ry="7" transform="rotate(62 50 17)" /></g>,
+    olive: <g><line x1="34" y1="10" x2="40" y2="24" stroke="#c9a24d" strokeWidth="2" /><circle cx="41" cy="26" r="4.6" fill="#6b8f3a" /><circle cx="41" cy="26" r="1.8" fill="#c2183f" /></g>,
+    umbrella: <g><path d="M32 20 L50 6 L54 22 Q43 15 32 20Z" fill="#ff7ab0" /><line x1="43" y1="14" x2="38" y2="30" stroke="#8a6238" strokeWidth="2" /></g>,
+    grape: <g fill="#7a3a8f"><circle cx="46" cy="13" r="4" /><circle cx="52" cy="17" r="4" /><circle cx="47" cy="20" r="4" /></g>,
+    beans: <g fill="#2a160b"><ellipse cx="25" cy="56" rx="4.6" ry="3.2" transform="rotate(24 25 56)" /><ellipse cx="37" cy="57" rx="4.6" ry="3.2" transform="rotate(-18 37 57)" /></g>,
+    steam: <g fill="none" stroke="rgba(234,246,255,.8)" strokeWidth="2.2" strokeLinecap="round"><path d="M26 16 q-3 -5 0 -9" /><path d="M36 16 q-3 -5 0 -9" /></g>,
+    choco: <path d="M20 24 q6 7 12 0 q6 7 12 0" fill="none" stroke="#4a2a16" strokeWidth="3.4" strokeLinecap="round" />,
+    bubbles: <g fill="rgba(255,255,255,.85)"><circle cx="29" cy="40" r="1.9" /><circle cx="34" cy="31" r="1.5" /><circle cx="31" cy="22" r="1.2" /><circle cx="36" cy="46" r="1.6" /></g>,
+    label: <g><rect x="24" y="34" width="16" height="13" rx="2" fill="#f2e7cf" /><text x="32" y="43.5" textAnchor="middle" fontSize="7.5" fontWeight="700" fill="#380d18">HAVEN</text></g>,
+    foam: null,
+  }[v.garnish]
+  const foam = v.garnish === 'foam' ? (
+    <g fill="#fff7e8"><circle cx="23" cy="21" r="6" /><circle cx="32" cy="18" r="7" /><circle cx="41" cy="21" r="6" /></g>
+  ) : null
+  let body = null
+  if (v.glass === 'mug' || v.glass === 'beer') {
+    body = (<g>{foam}<rect x="17" y="20" width="29" height="34" rx="4" fill={liquid} stroke={glassStroke} strokeWidth="2" /><path d="M46 27 q11 3 0 17" fill="none" stroke={glassStroke} strokeWidth="3.4" /></g>)
+  } else if (v.glass === 'teacup') {
+    body = (<g><path d="M15 26 h32 q-2 18 -16 18 q-14 0 -16 -18Z" fill={liquid} stroke={glassStroke} strokeWidth="2" /><path d="M47 30 q9 2 0 10" fill="none" stroke={glassStroke} strokeWidth="3" /><ellipse cx="31" cy="51" rx="19" ry="3.6" fill="rgba(234,246,255,.35)" /></g>)
+  } else if (v.glass === 'bottle') {
+    body = (<g><path d="M28 8 h8 v10 q7 4 7 13 v23 h-22 v-23 q0 -9 7 -13Z" fill={liquid} stroke={glassStroke} strokeWidth="2" /><rect x="27" y="5" width="10" height="5" rx="1.6" fill="#c9a24d" /></g>)
+  } else if (v.glass === 'wine' || v.glass === 'coupe' || v.glass === 'margarita' || v.glass === 'martini' || v.glass === 'flute') {
+    const bowl = v.glass === 'wine' ? 'M20 12 h24 q1 20 -12 22 q-13 -2 -12 -22Z'
+      : v.glass === 'flute' ? 'M25 8 h14 q1 24 -7 27 q-8 -3 -7 -27Z'
+      : v.glass === 'martini' ? 'M14 14 h36 L32 34Z'
+      : v.glass === 'margarita' ? 'M14 16 q18 14 36 0 q-3 13 -18 15 q-15 -2 -18 -15Z'
+      : 'M15 16 h34 q-2 14 -17 15 q-15 -1 -17 -15Z'
+    body = (<g><path d={bowl} fill={liquid} stroke={glassStroke} strokeWidth="2" /><line x1="32" y1="34" x2="32" y2="50" stroke={glassStroke} strokeWidth="2.6" /><line x1="21" y1="53" x2="43" y2="53" stroke={glassStroke} strokeWidth="3" strokeLinecap="round" /></g>)
+  } else if (v.glass === 'rocks') {
+    body = (<g><path d="M17 24 h30 l-3 30 h-24Z" fill={liquid} stroke={glassStroke} strokeWidth="2" /></g>)
+  } else {
+    body = (<g><path d="M19 16 h26 l-3.4 38 h-19.2Z" fill={liquid} stroke={glassStroke} strokeWidth="2" /></g>)
+  }
+  return (
+    <svg className="walk-drink-img" viewBox="0 0 64 64" role="img" aria-label={`Gambar ${drink.name}`}>
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={v.color2} />
+          <stop offset="100%" stopColor={v.color} />
+        </linearGradient>
+      </defs>
+      {straw}
+      {body}
+      {ice}
+      {garnish}
+    </svg>
+  )
+}
+
 // Komponen utama
 // ---------------------------------------------------------------------------
 export default function TownWalk({ mapKey, mapName, modelUrl, character, citizenId, initialEquippedItemId, teleportTarget, onExit, onChangeMap }) {
@@ -1847,6 +2046,40 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
     else if (action === 'rekening') setBankMsg('Rekening contohmu aktif. Buku besar server menyusul.')
     else if (action === 'info') setBankMsg('Bank buka tiap hari. Jaga PIN dan jangan bagikan ke siapa pun.')
     else if (action === 'vault') setBankMsg('Vault terkunci aman. Hanya staf bank yang boleh masuk.')
+  }
+  // Menu buku THE HAVEN: menuRef animasi buku meja -> tangan -> meja,
+  // panel minuman tampil setelah buku terbuka di tangan karakter.
+  const menuRef = useRef({ anim: createMenuAnim() })
+  const [menuNear, setMenuNear] = useState(null)
+  const [menuUi, setMenuUi] = useState(null) // { table, ready }
+  const [menuCat, setMenuCat] = useState(HAVEN_DRINK_CATS[0])
+  const [menuSelected, setMenuSelected] = useState(null)
+  const [menuOrderMsg, setMenuOrderMsg] = useState('')
+  const handleMenuNear = useCallback((table) => {
+    setMenuNear((prev) => (prev?.id === table?.id ? prev : table))
+  }, [])
+  const openMenu = useCallback((table) => {
+    if (!table || menuRef.current.anim.phase !== 'closed') return
+    hapticSelect()
+    menuRef.current.hideBook?.(table.id)
+    startMenuOpen(menuRef.current.anim, table)
+    setMenuSelected(null)
+    setMenuOrderMsg('')
+    setMenuUi({ table, ready: false })
+  }, [])
+  const closeMenu = useCallback(() => {
+    if (menuRef.current.anim.phase === 'closed') return
+    hapticSelect()
+    startMenuClose(menuRef.current.anim)
+    setMenuUi(null)
+  }, [])
+  const handleMenuPanelReady = useCallback(() => {
+    setMenuUi((prev) => (prev ? { ...prev, ready: true } : prev))
+  }, [])
+  function orderDrink() {
+    if (!menuSelected || !menuUi) return
+    hapticSelect()
+    setMenuOrderMsg(`Pesanan contoh tercatat: ${menuSelected.name} (${menuSelected.price} koin kota) di ${menuUi.table.label}. Pembayaran dan dapur/bar server menyusul, saldo contohmu belum berubah.`)
   }
   const [interiorInfo, setInteriorInfo] = useState({ room: null, emoji: null, atDoor: false, door: null })
   // status pintu kamar yang lagi dibuka (id pintu -> true); direset tiap masuk rumah
@@ -2138,11 +2371,15 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
       : interiorInfo.door
         ? toggleDoor
         : null
-    : bankPanel
-      ? () => setBankPanel(null)
-      : seatUi
-        ? toggleSeat
-        : bankNear
+    : menuUi
+      ? closeMenu
+      : bankPanel
+        ? () => setBankPanel(null)
+        : seatUi
+          ? toggleSeat
+          : menuNear
+            ? () => openMenu(menuNear)
+            : bankNear
           ? () => openBankPanel(bankNear)
           : nearDoor
         ? nearDoor.locked
@@ -2319,6 +2556,11 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
               onSeatUi={handleSeatUi}
               onBankInteract={openBankPanel}
               onBankNear={handleBankNear}
+              menuRef={mapKey === 'lpm' ? menuRef.current : null}
+              onMenuOpen={openMenu}
+              onMenuNear={handleMenuNear}
+              onMenuPanelReady={handleMenuPanelReady}
+              onMenuClosed={() => {}}
             />
           )}
         </Suspense>
@@ -2390,6 +2632,62 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
               Tutup
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Prompt menu buku saat dekat meja pelanggan THE HAVEN */}
+      {!interior && menuNear && !menuUi && !seatUi && !bankPanel && ready && !rpCam && (
+        <div className="walk-enter-popup" role="dialog" aria-label={menuNear.label}>
+          <div className="walk-enter-title">📖 {menuNear.label}</div>
+          <div className="walk-enter-sub">Klik mejanya atau tekan tombol ini / E buat lihat menu minuman</div>
+          <button type="button" className="walk-enter-btn" onClick={() => openMenu(menuNear)}>
+            Lihat menu
+          </button>
+        </div>
+      )}
+
+      {/* Panel daftar minuman: tampil setelah buku terbuka di tangan */}
+      {!interior && menuUi?.ready && ready && !rpCam && (
+        <div className="walk-menu-panel" role="dialog" aria-label="Menu minuman THE HAVEN">
+          <button type="button" className="walk-menu-close" aria-label="Tutup menu" onClick={closeMenu}>×</button>
+          <div className="walk-menu-title">📖 MENU THE HAVEN</div>
+          <div className="walk-menu-sub">{menuUi.table.label} · minuman saja · harga koin kota</div>
+          <div className="walk-menu-tabs">
+            {HAVEN_DRINK_CATS.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`walk-menu-tab${cat === menuCat ? ' is-active' : ''}`}
+                onClick={() => setMenuCat(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+          <div className="walk-menu-list">
+            {HAVEN_DRINKS.filter((d) => d.cat === menuCat).map((drink) => (
+              <button
+                key={drink.id}
+                type="button"
+                className={`walk-menu-item${menuSelected?.id === drink.id ? ' is-selected' : ''}`}
+                onClick={() => { hapticSelect(); setMenuSelected(drink); setMenuOrderMsg('') }}
+              >
+                <DrinkImage drink={drink} />
+                <span className="walk-menu-item-info">
+                  <span className="walk-menu-item-name">{drink.name}</span>
+                  <span className="walk-menu-item-desc">{drink.desc}</span>
+                  <span className="walk-menu-item-price">{drink.price} koin kota</span>
+                </span>
+              </button>
+            ))}
+          </div>
+          {menuOrderMsg && <div className="walk-bank-msg">{menuOrderMsg}</div>}
+          <button type="button" className="walk-enter-btn" onClick={orderDrink} disabled={!menuSelected}>
+            {menuSelected ? `Pesan ${menuSelected.name}` : 'Pilih minuman dulu'}
+          </button>
+          <button type="button" className="walk-enter-btn walk-enter-btn-alt" onClick={closeMenu}>
+            Tutup menu, kembalikan buku
+          </button>
         </div>
       )}
 
