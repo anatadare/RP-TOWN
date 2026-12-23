@@ -260,7 +260,7 @@ export default function App() {
         // tampil di preview peta ini, tidak di mode Jelajahi.
         mapBuildingKeys[activeMapKey] ||
           (activeMapKey === 'lpm'
-            ? ['TPX_Buildings_Haven', ...Array.from({ length: 500 }, (_, i) => `TPX_Buildings_${i + 1}`)]
+            ? ['TPX_Buildings_Haven', 'TPX_Buildings_Bank', ...Array.from({ length: 500 }, (_, i) => `TPX_Buildings_${i + 1}`)]
             : []),
         roomsOnActiveMap,
         // Peta LPM: rumahnya bernomor, tampil sebagai "Rumah No. N" biar

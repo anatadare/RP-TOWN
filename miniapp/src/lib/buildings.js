@@ -8,6 +8,21 @@ export const BUILDING_PREFIX = 'TPX_Buildings_'
 // search-nya dibuat khusus di sini supaya bisa dicari pakai nama.
 export const HAVEN_BUILDING_KEY = 'TPX_Buildings_Haven'
 
+export const BANK_BUILDING_KEY = 'TPX_Buildings_Bank'
+
+export function bankDirectoryEntry() {
+  return {
+    buildingKey: BANK_BUILDING_KEY,
+    number: 0,
+    name: 'RP TOWN BANK',
+    emoji: '🏦',
+    population: 0,
+    isClaimed: false,
+    sub: 'Bank · PUSAT KOTA',
+    room: null,
+  }
+}
+
 export function havenDirectoryEntry() {
   return {
     buildingKey: HAVEN_BUILDING_KEY,
@@ -51,6 +66,7 @@ export function buildBuildingDirectory(buildingKeys, roomsOnMap, opts = {}) {
   return buildingKeys
     .map((key) => {
       if (key === HAVEN_BUILDING_KEY) return havenDirectoryEntry()
+      if (key === BANK_BUILDING_KEY) return bankDirectoryEntry()
       const room = roomByKey[key]
       if (room) {
         return {

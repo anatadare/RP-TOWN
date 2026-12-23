@@ -34,6 +34,7 @@ import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
 import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors } from '../lib/havenBar'
+import { addBank, collectBankDoors, collectBankSeats, collectBankInteract, updateBankDoors, pickBankInteractFromTap, nearestBankInteract } from '../lib/bank'
 import {
   SEATED_CAM_TARGET_LIFT,
   SEATED_LOOK_DROP,
@@ -358,6 +359,7 @@ function prepareWalkScene(scene, waterDrop = 0, interiorPlan = null, landExpand 
     // Bar THE HAVEN di distrik TERLARANG (lib/havenBar.js): menggantikan
     // kotak fasilitas F12 saja, pintu-pintunya geser membuka saat didekati.
     addHavenBar(root)
+    addBank(root) // RP TOWN BANK di PUSAT KOTA, menggantikan kotak F19 saja
     root.updateMatrixWorld(true)
   }
 
@@ -1269,9 +1271,11 @@ function MapVisuals({ cached, clip }) {
 // Pintu geser bar THE HAVEN: membuka saat pemain mendekat, menutup saat jauh.
 function HavenDoorAnimator({ root, selfRef }) {
   const doors = useMemo(() => collectHavenDoors(root), [root])
+  const bankDoors = useMemo(() => collectBankDoors(root), [root])
   useFrame((_, dt) => {
     const me = selfRef.current
     if (me && doors.length) updateHavenDoors(doors, me, Math.min(dt, 0.05))
+    if (me && bankDoors.length) updateBankDoors(bankDoors, me, Math.min(dt, 0.05))
   })
   return null
 }
@@ -1307,8 +1311,9 @@ function DistanceCuller({ root, selfRef, spawn }) {
 // karakter dalam jangkauan (lib/havenSeatUx.js). Klik di tempat lain
 // menutup popup, menjauh dari furniture juga menutupnya. seatRef.near
 // tetap diisi diam-diam 5x/detik buat jalan pintas keyboard E/F.
-function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi }) {
-  const seats = useMemo(() => collectHavenSeats(root), [root])
+function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, onBankNear }) {
+  const seats = useMemo(() => [...collectHavenSeats(root), ...collectBankSeats(root)], [root])
+  const bankPoints = useMemo(() => collectBankInteract(root), [root])
   const camera = useThree((s) => s.camera)
   const state = useRef({ acc: 0 })
   useEffect(() => {
@@ -1316,6 +1321,12 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi }) {
       if (seatRef.seated) return null
       const me = selfRef.current
       const dir = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera).sub(camera.position).normalize()
+      const bankPick = pickBankInteractFromTap(bankPoints, me, camera.position, dir)
+      if (bankPick) {
+        if (onSeatUi) onSeatUi(null)
+        if (onBankInteract) onBankInteract(bankPick)
+        return bankPick
+      }
       const pick = pickSeatFromTap(seats, me, camera.position, dir)
       if (onSeatUi) onSeatUi(pick ? { near: pick } : null)
       return pick
@@ -1325,7 +1336,7 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi }) {
       seatRef.near = null
       if (onSeatUi) onSeatUi(null)
     }
-  }, [seats, camera, selfRef, seatRef, onSeatUi])
+  }, [seats, bankPoints, camera, selfRef, seatRef, onSeatUi, onBankInteract])
   useFrame((_, delta) => {
     state.current.acc += delta
     if (state.current.acc < 0.2) return
@@ -1340,6 +1351,7 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi }) {
       if (dist < bestDist) { best = seat; bestDist = dist }
     }
     seatRef.near = best
+    if (onBankNear) onBankNear(seatRef.seated ? null : nearestBankInteract(bankPoints, me))
     const popup = seatRef.popup
     if (popup && (seatRef.seated || Math.abs(me.y - popup.floorY) > 1.3 ||
       Math.hypot(me.x - popup.x, me.z - popup.z) > SEAT_POPUP_KEEP_DIST)) {
@@ -1349,7 +1361,7 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi }) {
   return null
 }
 
-function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, doorRt, onNearDoor, seatRef, onSeatUi }) {
+function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear }) {
   const { scene } = useGLTF(modelUrl)
   const cached = useMemo(() => getWalkCache(scene, modelUrl), [scene, modelUrl])
   const { built, world } = cached
@@ -1397,7 +1409,7 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         <DoorSystem doors={built.data.doors} root={built.root} world={world} selfRef={selfRef} doorRt={doorRt} onNear={onNearDoor} />
       )}
       <HavenDoorAnimator root={built.root} selfRef={selfRef} />
-      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} />}
+      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} onBankInteract={onBankInteract} onBankNear={onBankNear} />}
       {isLpm && <DistanceCuller root={built.root} selfRef={selfRef} spawn={spawn} />}
     </>
   )
@@ -1793,6 +1805,33 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
     seatRef.current.chosen = seatRef.current.popup || seatRef.current.near
     seatRef.current.toggle = true
   }, [])
+  // Panel layanan RP TOWN BANK (ATM/teller/CS/vault): saldo contoh lokal
+  // saja, bukan uang asli dan belum terhubung buku besar server.
+  const [bankNear, setBankNear] = useState(null)
+  const [bankPanel, setBankPanel] = useState(null)
+  const [bankBalance, setBankBalance] = useState(1250)
+  const [bankMsg, setBankMsg] = useState('')
+  const handleBankNear = useCallback((point) => {
+    setBankNear((prev) => (prev?.id === point?.id ? prev : point))
+  }, [])
+  const openBankPanel = useCallback((point) => {
+    if (!point) return
+    hapticSelect()
+    setBankMsg('')
+    setBankPanel(point)
+  }, [])
+  function bankAction(action) {
+    hapticSelect()
+    if (action === 'cek') setBankMsg(`Saldo contohmu ${bankBalance.toLocaleString('id-ID')} koin kota.`)
+    else if (action === 'setor') { setBankBalance((b) => b + 100); setBankMsg('Setor contoh 100 koin kota berhasil.') }
+    else if (action === 'tarik') {
+      if (bankBalance < 100) setBankMsg('Saldo contoh tidak cukup untuk tarik 100.')
+      else { setBankBalance((b) => b - 100); setBankMsg('Tarik contoh 100 koin kota berhasil.') }
+    } else if (action === 'transfer') setBankMsg('Transfer antar pemain menyusul setelah buku besar server siap.')
+    else if (action === 'rekening') setBankMsg('Rekening contohmu aktif. Buku besar server menyusul.')
+    else if (action === 'info') setBankMsg('Bank buka tiap hari. Jaga PIN dan jangan bagikan ke siapa pun.')
+    else if (action === 'vault') setBankMsg('Vault terkunci aman. Hanya staf bank yang boleh masuk.')
+  }
   const [interiorInfo, setInteriorInfo] = useState({ room: null, emoji: null, atDoor: false, door: null })
   // status pintu kamar yang lagi dibuka (id pintu -> true); direset tiap masuk rumah
   const doorsRef = useRef({})
@@ -2083,9 +2122,13 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
       : interiorInfo.door
         ? toggleDoor
         : null
-    : seatUi
-      ? toggleSeat
-      : nearDoor
+    : bankPanel
+      ? () => setBankPanel(null)
+      : seatUi
+        ? toggleSeat
+        : bankNear
+          ? () => openBankPanel(bankNear)
+          : nearDoor
         ? nearDoor.locked
           ? null
           : toggleOuterDoor
@@ -2257,6 +2300,8 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
               onNearDoor={setNearDoor}
               seatRef={mapKey === 'lpm' ? seatRef.current : null}
               onSeatUi={handleSeatUi}
+              onBankInteract={openBankPanel}
+              onBankNear={handleBankNear}
             />
           )}
         </Suspense>
@@ -2282,6 +2327,52 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
           <button type="button" className="walk-enter-btn" onClick={toggleSeat}>
             Duduk
           </button>
+        </div>
+      )}
+
+      {/* Prompt interaksi Bank saat dekat ATM/teller/CS/vault */}
+      {!interior && bankNear && !bankPanel && !seatUi && ready && !rpCam && (
+        <div className="walk-enter-popup" role="dialog" aria-label={bankNear.label}>
+          <div className="walk-enter-title">🏦 {bankNear.label}</div>
+          <div className="walk-enter-sub">Klik layanannya atau tekan tombol ini / E</div>
+          <button type="button" className="walk-enter-btn" onClick={() => openBankPanel(bankNear)}>
+            Buka layanan
+          </button>
+        </div>
+      )}
+
+      {/* Panel layanan Bank yang berfungsi (saldo contoh lokal) */}
+      {!interior && bankPanel && ready && !rpCam && (
+        <div className="walk-enter-popup walk-bank-panel" role="dialog" aria-label={bankPanel.label}>
+          <div className="walk-enter-title">🏦 {bankPanel.label}</div>
+          <div className="walk-enter-sub">
+            Saldo contoh: {bankBalance.toLocaleString('id-ID')} koin kota
+          </div>
+          {bankMsg && <div className="walk-bank-msg">{bankMsg}</div>}
+          <div className="walk-bank-actions">
+            {bankPanel.kind === 'vault' ? (
+              <button type="button" className="walk-enter-btn" onClick={() => bankAction('vault')}>
+                Periksa vault
+              </button>
+            ) : bankPanel.kind === 'cs' ? (
+              <>
+                <button type="button" className="walk-enter-btn" onClick={() => bankAction('rekening')}>Rekening saya</button>
+                <button type="button" className="walk-enter-btn walk-enter-btn-alt" onClick={() => bankAction('info')}>Info layanan</button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="walk-enter-btn" onClick={() => bankAction('cek')}>Cek saldo</button>
+                <button type="button" className="walk-enter-btn walk-enter-btn-alt" onClick={() => bankAction('setor')}>Setor 100</button>
+                <button type="button" className="walk-enter-btn walk-enter-btn-alt" onClick={() => bankAction('tarik')}>Tarik 100</button>
+                {bankPanel.kind === 'teller' && (
+                  <button type="button" className="walk-enter-btn walk-enter-btn-alt" onClick={() => bankAction('transfer')}>Transfer</button>
+                )}
+              </>
+            )}
+            <button type="button" className="walk-enter-btn walk-enter-btn-alt" onClick={() => setBankPanel(null)}>
+              Tutup
+            </button>
+          </div>
         </div>
       )}
 

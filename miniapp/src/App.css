@@ -3065,3 +3065,8 @@ body {
 }
 .map2d-billboard-panel img { width: 100%; height: 100%; object-fit: cover; }
 .map2d-billboard-pole { width: 7px; height: 16px; background: #5a6172; border-radius: 0 0 2px 2px; }
+
+.walk-bank-panel { min-width: 240px; max-width: min(92vw, 340px); z-index: 9; }
+.walk-bank-msg { margin-top: 8px; font-size: 11.5px; line-height: 1.45; color: #ffe2a8; }
+.walk-bank-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.walk-bank-actions .walk-enter-btn { margin-top: 6px; }

@@ -25,7 +25,7 @@ const HYSTERESIS = 40 // sembunyikan lagi cuma kalau sudah lewat radius + ini
 export const REVEAL_PER_FRAME = 24
 
 const HOUSE_RE = /^TPX_Buildings_(\d+)$/
-const FACILITY_RE = /^TPX_Buildings_F(\d+)$/
+const FACILITY_RE = /^TPX_Buildings_(F\d+|Bank)$/
 const TREE_RE = /^TPX_Trees_tree_(\d+)$/
 
 // Kumpulkan objek yang boleh di-cull dari root scene mode Jelajahi.

@@ -10,6 +10,7 @@ import { addPantaiHouses } from '../lib/pantaiHouses'
 import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { addLpmHouses } from '../lib/lpmHouses'
 import { addHavenBar } from '../lib/havenBar'
+import { addBank } from '../lib/bank'
 import { hapticSelect } from '../lib/telegram'
 import AdBillboard from './Billboard3D'
 
@@ -538,6 +539,7 @@ function TownModel({
     } else if (mapDef?.interiorPlan === 'lpm') {
       addLpmHouses(scene, mapDef.walkWaterDrop ?? 0, mapDef.landExpand ?? 0, mapDef.walkCell ?? 2)
       addHavenBar(scene) // bar THE HAVEN di TERLARANG, menggantikan kotak F12 (pintu tertutup di tampilan peta)
+      addBank(scene) // RP TOWN BANK di PUSAT KOTA, menggantikan kotak F19
     }
   }, [scene, modelUrl])
 
@@ -692,7 +694,7 @@ function TownModel({
       // posisi lama yang kosong. Kotak fasilitas TPX_Buildings_F* juga tidak
       // ikut (bukan rumah bernomor / belum jadi bangunan yang bisa dicari).
       if (!obj.visible) return
-      if (/^TPX_Buildings_(\d+|Haven)$/.test(obj.name || '')) keys.add(obj.name)
+      if (/^TPX_Buildings_(\d+|Haven|Bank)$/.test(obj.name || '')) keys.add(obj.name)
     })
     onBuildingsLoaded(Array.from(keys))
   }, [scene, onBuildingsLoaded])
