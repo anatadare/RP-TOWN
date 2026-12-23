@@ -13,7 +13,11 @@
 // tapak diperlebar dari 18x12,5 menjadi 20,8x14,9 satuan model
 // (26x18,625 m di dunia) dan tiap lantai ditinggikan 1,5 m dunia;
 // ukuran furnitur sengaja tidak diubah, ruang ekstra dipakai buat jalur
-// lewat, keliling meja biliar, WC, dan dapur. Wrapper TPX_Buildings_Haven
+// lewat, keliling meja biliar, WC, dan dapur. Update 23 Des 2026:
+// dapur + toilet umum lantai 1 dilebarkan tepat 4 m dunia (3,2 satuan
+// model) ke belakang (-z) sebagai annex satu lantai selebar dapur+toilet
+// saja (x -10,4..4,8, z -10,65..-7,45); ruang utama, panggung, tangga,
+// VIP, dan rooftop tidak berubah. Tapak maksimum sekarang 26x22,625 m. Wrapper TPX_Buildings_Haven
 // memutar model ke frame lokal GLB dengan depan menghadap -x (barat, ke
 // arah ujung jalan minor terdekat di barat F12): model (x, y, z) -> lokal
 // (PX - 1.25z, PY - 1.25x, BASE + 1.12y). Parkir & pintu utama jadi di sisi
@@ -38,10 +42,12 @@ const SY = 1.12
 // Dimensi model (sebelum skala root) dan dunia (meter). Tinggi lantai 1
 // diukur ke dek lantai 2, tinggi lantai 2 ke sisi bawah slab atap.
 export const HAVEN_LAYOUT = {
-  model: { halfWidth: 10.4, halfDepth: 7.45, l1Height: 5.34, l2DeckY: 5.75, l2Height: 4.89, roofTopY: 10.98 },
+  model: { halfWidth: 10.4, halfDepth: 7.45, annexDepth: 3.2, annexBackZ: -10.65, annexEastX: 4.8, l1Height: 5.34, l2DeckY: 5.75, l2Height: 4.89, roofTopY: 10.98 },
   world: {
     width: 20.8 * SX,
-    depth: 14.9 * SX,
+    depth: (7.45 + 10.65) * SX,
+    mainDepth: 14.9 * SX,
+    annexDepth: 3.2 * SX,
     l1Height: 5.34 * SY,
     l2Height: 4.89 * SY,
     totalHeight: 10.98 * SY,
@@ -411,6 +417,8 @@ function addIntLight(color,x,y,z,day,night,dist,parent){
 // ---------- dimensi baru: tapak 20,8 x 14,9, lantai +1,5 m dunia ----------
 const HW = HAVEN_LAYOUT.model.halfWidth      // x -10,4..10,4 (26 m)
 const HD = HAVEN_LAYOUT.model.halfDepth      // z -7,45..7,45 (18,625 m)
+const BZ = HAVEN_LAYOUT.model.annexBackZ     // dinding belakang annex dapur/toilet, z -10,65
+const AX = HAVEN_LAYOUT.model.annexEastX     // tepi timur annex, x 4,8 (sekat dapur/panggung)
 const L1H = HAVEN_LAYOUT.model.l1Height      // 5,34 model = 5,98 m
 const L2Y = HAVEN_LAYOUT.model.l2DeckY       // dek lantai 2, 5,75 model
 const L2H = HAVEN_LAYOUT.model.l2Height      // 4,89 model = 5,48 m
@@ -418,17 +426,36 @@ const L2F = L2Y + 0.045                      // permukaan lantai VIP
 
 // ---------- site: teras barat, trotoar depan, parkir ----------
 const groundMat = new THREE.MeshStandardMaterial({color:0x4a4442, roughness:1});
-const plot = box(38,0.1,29,groundMat,-2,-0.05,2.5); plot.castShadow=false;
+const plot = box(38,0.1,32.5,groundMat,-2,-0.05,0.75); plot.castShadow=false;
 const terrace=box(8.6,0.14,15.8,M.deck,-14.9,0.07,0); terrace.castShadow=false;
 const walk=box(31,0.14,2.2,M.concrete,-1,0.07,8.65); walk.castShadow=false;
 const parking=box(17,0.12,6.2,M.asphalt,-1,0.06,13.1); parking.castShadow=false;
 for(let i=0;i<6;i++){ const ln=box(0.14,0.02,5.4,M.white,-8+i*2.8,0.13,13.1); ln.castShadow=false; }
 const curb=box(17,0.16,0.3,M.concrete,-1,0.08,16.35); curb.castShadow=false;
+const backWalk=box(17.5,0.14,1.7,M.concrete,-2.8,0.07,-11.65); backWalk.castShadow=false;
 
 // ---------- cangkang lantai 1 (dinding belakang & kanan polos penuh) ----------
-box(HW*2,L1H,0.25,M.brick,0,L1H/2,-HD+0.13);                 // belakang: tanpa pintu EXIT
+box(HW-AX,L1H,0.25,M.brick,(AX+HW)/2,L1H/2,-HD+0.13);       // belakang timur annex: tanpa pintu EXIT
 box(0.25,L1H,HD*2,M.brick,HW-0.13,L1H/2,0);                  // kanan: tanpa pintu staf bawah tangga
-box(0.25,L1H,5.25,M.brick,-HW+0.13,L1H/2,-4.825);            // kiri belakang
+box(0.25,L1H,8.45,M.brick,-HW+0.13,L1H/2,-6.425);            // kiri belakang + annex (z -10,65..-2,2)
+// annex dapur/toilet: dinding belakang baru + pipi timur, bata sama,
+// jendela tinggi buram buat cahaya toilet (barat) dan dapur (tengah)
+box(AX+HW,L1H,0.25,M.brick,(AX-HW)/2,L1H/2,BZ+0.13);
+const annexD = -BZ-HD; box(0.25,L1H,annexD,M.brick,AX-0.13,L1H/2,(BZ-HD)/2); // z -10,65..-7,45
+box(AX+HW+0.16,0.22,0.34,M.dark,(AX-HW)/2,L1H-0.11,BZ+0.1);
+box(0.34,0.22,annexD+0.16,M.dark,AX-0.1,L1H-0.11,(BZ-HD)/2);
+[[-8.4],[-4.6],[-0.8],[3.0]].forEach(([x])=>{
+  plane(1.7,1.05,M.glass,x,3.85,BZ-0.01,Math.PI);
+  box(1.82,0.09,0.09,M.darker,x,4.42,BZ-0.03);
+  box(1.82,0.09,0.09,M.darker,x,3.28,BZ-0.03);
+  box(0.09,1.14,0.09,M.darker,x-0.88,3.85,BZ-0.03);
+  box(0.09,1.14,0.09,M.darker,x+0.88,3.85,BZ-0.03);
+  box(0.06,1.05,0.06,M.darker,x,3.85,BZ-0.03);
+});
+plane(1.7,1.05,M.glass,AX+0.01,3.85,-9.05,Math.PI/2);
+box(0.09,0.09,1.82,M.darker,AX+0.03,4.42,-9.05);
+box(0.09,0.09,1.82,M.darker,AX+0.03,3.28,-9.05);
+box(0.14,L1H,0.55,M.woodH,-HW-0.15,L1H/2,-10.35);
 box(0.25,L1H,0.75,M.brick,-HW+0.13,L1H/2,7.075);             // kiri depan
 box(0.25,0.79,8.9,M.woodH,-HW+0.13,4.945,2.25);              // header kaca kiri
 box(0.25,0.12,8.9,M.dark,-HW+0.13,0.06,2.25);                // sill kaca kiri
@@ -482,13 +509,34 @@ box(19.25,0.41,HD*2,M.dark,-0.775,5.545,0);
 box(1.55,0.41,3.78,M.dark,9.625,5.545,-5.56);
 box(1.55,0.41,6.65,M.dark,9.625,5.545,4.125);
 box(19.1,0.05,14.6,M.deck,-0.85,L2Y-0.025,0).castShadow=false;
+// atap annex dapur/toilet rata dek lantai 2: slab + permukaan dek di
+// belakang dinding pergola/VIP, parapet rendah + planter + AC, tidak
+// dibuka jadi area rooftop baru supaya ruang atas tidak berubah.
+box(AX+HW,0.41,-BZ-HD,M.dark,(AX-HW)/2,5.545,(BZ-HD)/2);
+box(AX+HW-0.1,0.05,-BZ-HD-0.1,M.deck,(AX-HW)/2,L2Y-0.025,(BZ-HD)/2).castShadow=false;
+box(AX+HW,0.55,0.22,M.brick,(AX-HW)/2,L2Y+0.27,BZ+0.11);
+box(0.22,0.55,-BZ-HD,M.brick,AX-0.11,L2Y+0.27,(BZ-HD)/2);
+box(0.22,0.55,-BZ-HD,M.brick,-HW+0.11,L2Y+0.27,(BZ-HD)/2);
+[-8.6,-5.2,-1.8,1.6].forEach(x=>{
+  box(1.5,0.4,0.5,M.potGrey,x,L2Y+0.2,BZ+0.55);
+  const bush=new THREE.Mesh(new THREE.SphereGeometry(0.42,8,6),M.green);
+  bush.scale.set(1.7,0.62,0.75); bush.position.set(x,L2Y+0.52,BZ+0.55); bush.castShadow=true; PARENT.add(bush);
+});
+box(1.9,0.85,1.3,M.potGrey,3.4,L2Y+0.43,-8.35);
+const annexFan=new THREE.Mesh(new THREE.CylinderGeometry(0.4,0.4,0.08,18),M.darker);
+annexFan.position.set(3.05,L2Y+0.89,-8.35); PARENT.add(annexFan);
+const kitchenVent=new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.36,1.15,14),M.potGrey);
+kitchenVent.position.set(-0.8,L2Y+0.58,-8.5); kitchenVent.castShadow=true; PARENT.add(kitchenVent);
 box(1.45,0.05,3.68,M.deck,9.625,L2Y-0.025,-5.56).castShadow=false;
 box(1.45,0.05,6.55,M.deck,9.625,L2Y-0.025,4.125).castShadow=false;
 function neonStrip(w,d,x,y,z,parent){
   const s=box(w,0.07,d,M.neonPurple,x,y,z,parent); s.castShadow=false; return s;
 }
 neonStrip(HW*2+0.16,0.07,0,5.28,HD+0.07);
+neonStrip(AX+HW+0.16,0.07,(AX-HW)/2,5.28,BZ-0.07);
+neonStrip(0.07,-BZ-HD+0.16,AX+0.07,5.28,(BZ-HD)/2);
 neonStrip(0.07,HD*2+0.16,-HW-0.07,5.28,0);
+neonStrip(0.07,-BZ-HD,-HW-0.07,5.28,(BZ-HD)/2);
 neonStrip(0.07,HD*2+0.16,HW+0.07,5.28,0);
 function railing(x1,z1,x2,z2){
   const len=Math.hypot(x2-x1,z2-z1), ang=Math.atan2(z2-z1,x2-x1);
@@ -665,6 +713,7 @@ tableSet(7.6,0.14,9.0,0.2,root,'Meja depan bar');
 planter(-18.5,0.14,3.3,3.4,Math.PI/2); planter(-18.5,0.14,-3.2,3.4,Math.PI/2);
 planter(5.2,0.14,8.05,5.2,0);
 pottedPlant(-7.6,0.14,8.25,1.15); pottedPlant(-2.8,0.14,8.25,1.15);
+planter(-8.2,0.14,-11.55,4.2,0); planter(1.8,0.14,-11.55,4.2,0); // planter jalan belakang annex
 pottedPlant(-9.5,L2Y,6.55,1.0,gUpper); pottedPlant(-1.75,L2Y,-4.35,1.0,gUpper);
 // balkon: meja tinggi + stool (ujung timur bebas buat jalur tangga ke pintu VIP)
 PARENT=gUpper;
@@ -763,6 +812,7 @@ const dl=new THREE.Mesh(new THREE.SphereGeometry(0.08,10,8),M.bulb); dl.position
 // ---------- INTERIOR lantai 1: bar utama & hiburan ----------
 PARENT=gIn1;
 ibox(20.5,0.12,14.6,M.floorIn,0,0.06,0).receiveShadow=true;
+ibox(AX+HW-0.2,0.12,-BZ-HD,M.floorIn,(AX-HW)/2,0.06,(BZ-HD)/2).receiveShadow=true; // lantai annex
 ibox(10.4,0.035,6.4,M.deck,-1.1,0.135,0.5);
 ibox(5.2,0.03,4.4,M.deck,6.0,0.13,3.8);
 box(0.34,5.1,0.34,M.dark,-6.4,2.67,3.6); box(0.34,5.1,0.34,M.dark,3.9,2.67,3.6);
@@ -837,7 +887,7 @@ ibox(6.95,5.1,0.18,M.plaster,-3.075,2.67,partZ);             // x -6,55..0,4 (ce
 ibox(1.05,2.75,0.18,M.plaster,-7.075,3.845,partZ);           // header pintu WC
 ibox(3.45,5.1,0.18,M.plaster,3.075,2.67,partZ);              // x 1,35..4,8 (celah dapur 0,4..1,35)
 ibox(0.95,2.75,0.18,M.plaster,0.875,3.845,partZ);            // header pintu dapur
-ibox(0.18,5.1,2.45,M.plaster,-6.4,2.67,-6.225);              // sekat WC/dapur
+ibox(0.18,5.1,5.65,M.plaster,-6.4,2.67,-7.825);              // sekat WC/dapur sampai dinding annex
 ibox(2.8,1.05,0.05,M.woodH,-9.0,0.65,partZ+0.12);
 ibox(6.95,1.05,0.05,M.woodH,-3.075,0.65,partZ+0.12);
 ibox(3.45,1.05,0.05,M.woodH,3.075,0.65,partZ+0.12);
@@ -845,39 +895,61 @@ doorLeaf(gIn1,0.12,-7.6,partZ,1.0,0.9,false,'toilet1');
 doorLeaf(gIn1,0.12,1.35,partZ,-0.9,-0.8,false,'dapur');
 neonSign(neonTex([{text:'TOILET',size:92,y:92,color:'#39e6ff'}],640,185),1.6,0.46,-7.075,3.15,partZ+0.12,0,gIn1);
 neonSign(neonTex([{text:'DAPUR',size:92,y:92,color:'#ffb46b'}],640,185),1.6,0.46,0.875,3.15,partZ+0.12,0,gIn1);
-// WC umum yang lega: 2 kloset, wastafel dobel, bangku + cermin
-ibox(3.6,0.04,2.05,M.tile,-8.4,0.14,-6.22);
-wcUnit(gIn1,-9.7,0.12,-6.75,0); wcUnit(gIn1,-8.55,0.12,-6.75,0);
-ibox(0.06,1.9,0.95,M.plaster,-9.12,1.07,-6.75);
-sinkUnit(gIn1,-7.35,0.12,-6.9,1.5,0);
-ibox(1.6,0.45,0.45,M.woodH,-9.35,0.35,-5.55);
-registerFurniture('Kloset WC umum',-9.7,-6.75,0.55,0.85,0.12,0);
-registerFurniture('Kloset WC umum',-8.55,-6.75,0.55,0.85,0.12,0);
-registerFurniture('Wastafel WC umum',-7.35,-6.9,1.56,0.6,0.12,0);
-registerFurniture('Bangku WC umum',-9.35,-5.55,1.6,0.45,0.12,0);
-// dapur & gudang yang lega
-shelfUnit(gIn1,'in1',-2.35,0.12,-6.95,5.6,3.2,4,0);
-registerFurniture('Rak dapur',-2.35,-6.95,5.6,0.45,0.12,0);
-ibox(0.95,2.1,0.8,M.steel,-5.75,1.17,-6.7); ibox(0.95,2.1,0.8,M.steel,-5.75,1.17,-5.65);
-registerFurniture('Kulkas dapur',-5.75,-6.7,0.95,0.8,0.12,0);
-registerFurniture('Kulkas dapur',-5.75,-5.65,0.95,0.8,0.12,0);
-ibox(3.4,0.9,0.7,M.steel,-2.6,0.57,-5.65); ibox(3.5,0.06,0.78,M.stoneTop,-2.6,1.05,-5.65);
-registerFurniture('Meja persiapan dapur',-2.6,-5.65,3.4,0.7,0.12,0);
-[[-3.5,-5.65],[-2.8,-5.65]].forEach(p=>cyl(0.17,0.17,0.03,M.darker,p[0],1.1,p[1],gIn1,16));
-[[2.2,-6.6],[2.2,-5.7],[3.4,-6.6],[3.4,-5.7]].forEach((p,i)=>{
+// WC umum setelah pelebaran 4 m: 3 bilik kloset di dinding barat,
+// wastafel dobel di dinding belakang, bangku + tanaman di timur,
+// lorong tengah lega dari pintu ke wastafel.
+ibox(3.7,0.04,5.35,M.tile,-8.4,0.14,-7.825);
+[-9.85,-8.5,-7.15].forEach(z=>{
+  wcUnit(gIn1,-9.8,0.12,z,Math.PI/2);
+  registerFurniture('Kloset WC umum',-9.8,z,0.55,0.85,0.12,Math.PI/2);
+});
+[-9.18,-7.83].forEach(z=>ibox(1.05,1.9,0.06,M.plaster,-9.8,1.07,z));
+sinkUnit(gIn1,-7.35,0.12,-10.22,1.5,0);
+registerFurniture('Wastafel WC umum',-7.35,-10.22,1.56,0.6,0.12,0);
+ibox(0.45,0.45,1.9,M.woodH,-6.85,0.35,-7.6);
+registerFurniture('Bangku WC umum',-6.85,-7.6,0.45,1.9,0.12,0);
+ibox(0.4,1.5,1.1,M.woodH,-6.82,0.87,-9.3);
+registerFurniture('Lemari handuk WC umum',-6.82,-9.3,0.4,1.1,0.12,0);
+pottedPlant(-9.7,0.12,-5.65,0.95,gIn1);
+pendant(gIn1,-8.4,5.15,3.35,-6.6,0.18);
+pendant(gIn1,-8.4,5.15,3.35,-9.4,0.18);
+// dapur & gudang setelah pelebaran 4 m: rak + wastafel cuci di dinding
+// belakang, kulkas dinding barat, pulau persiapan di tengah dengan
+// lorong keliling, krat + keg di timur, koridor pintu tetap bebas.
+shelfUnit(gIn1,'in1',-1.2,0.12,-10.22,5.6,3.2,4,0);
+registerFurniture('Rak dapur',-1.2,-10.22,5.6,0.45,0.12,0);
+shelfUnit(gIn1,'in1',3.1,0.12,-10.22,2.6,3.2,4,0);
+registerFurniture('Rak gudang dapur',3.1,-10.22,2.6,0.45,0.12,0);
+sinkUnit(gIn1,-5.35,0.12,-10.22,1.5,0);
+registerFurniture('Wastafel dapur',-5.35,-10.22,1.56,0.6,0.12,0);
+ibox(0.95,2.1,0.8,M.steel,-5.75,1.17,-9.05); ibox(0.95,2.1,0.8,M.steel,-5.75,1.17,-8.0);
+registerFurniture('Kulkas dapur',-5.75,-9.05,0.95,0.8,0.12,0);
+registerFurniture('Kulkas dapur',-5.75,-8.0,0.95,0.8,0.12,0);
+ibox(0.7,0.9,2.2,M.steel,-5.9,0.57,-6.15); ibox(0.78,0.06,2.3,M.stoneTop,-5.9,1.05,-6.15);
+registerFurniture('Meja kerja dapur barat',-5.9,-6.15,0.7,2.2,0.12,0);
+ibox(3.4,0.9,0.7,M.steel,-2.6,0.57,-7.6); ibox(3.5,0.06,0.78,M.stoneTop,-2.6,1.05,-7.6);
+registerFurniture('Meja persiapan dapur',-2.6,-7.6,3.4,0.7,0.12,0);
+[[-3.5,-7.6],[-2.8,-7.6]].forEach(p=>cyl(0.17,0.17,0.03,M.darker,p[0],1.1,p[1],gIn1,16));
+ibox(2.6,0.9,0.7,M.steel,1.9,0.57,-7.6); ibox(2.7,0.06,0.78,M.stoneTop,1.9,1.05,-7.6);
+registerFurniture('Kompor dapur',1.9,-7.6,2.6,0.7,0.12,0);
+[[1.3,-7.6],[2.0,-7.6],[2.7,-7.6]].forEach(p=>cyl(0.16,0.16,0.03,M.darker,p[0],1.1,p[1],gIn1,16));
+[[2.2,-9.3],[3.4,-9.3],[2.2,-8.45],[3.4,-8.45]].forEach((p,i)=>{
   ibox(0.72,0.55,0.72,i%2?M.planter:M.woodH,p[0],0.4,p[1]);
   ibox(0.62,0.48,0.62,M.woodH,p[0],0.92,p[1]);
   registerFurniture('Krat gudang dapur',p[0],p[1],0.72,0.72,0.12,0);
 });
-cyl(0.3,0.34,0.85,M.steel,4.25,0.55,-5.7,gIn1,14);
-registerFurniture('Keg dapur',4.25,-5.7,0.68,0.68,0.12,0);
+cyl(0.3,0.34,0.85,M.steel,4.25,0.55,-7.0,gIn1,14);
+registerFurniture('Keg dapur',4.25,-7.0,0.68,0.68,0.12,0);
+pendant(gIn1,-2.6,5.15,3.3,-7.6,0.2);
+pendant(gIn1,1.9,5.15,3.3,-7.6,0.2);
+pendant(gIn1,-1.2,5.15,3.3,-9.6,0.18);
 
 // panggung live music timur-belakang (dinding belakangnya polos, tanpa EXIT)
 ibox(3.9,0.34,3.3,M.woodH,6.75,0.29,-3.35);
 registerFurniture('Panggung live music',6.75,-3.35,3.9,3.3,0.12,0);
 const stageGlow=ibox(3.9,0.05,0.05,M.neonPurple,6.75,0.44,-1.68); stageGlow.castShadow=false;
 ibox(3.9,5.1,0.18,M.brickIn,6.75,2.67,-5.0);
-ibox(0.18,5.1,2.45,M.plaster,4.8,2.67,-6.225);
+ibox(0.18,5.1,5.65,M.plaster,4.8,2.67,-7.825); // sekat dapur/panggung sampai annex
 neonSign(neonTex([
   {text:'THE HAVEN',size:96,y:92,color:'#ff4dd8'},
   {text:'BAR & LOUNGE',size:52,y:182,color:'#39e6ff'}],1024,240),3.2,0.75,6.75,3.7,-4.88,0,gIn1);
@@ -955,9 +1027,10 @@ neonSign(neonTex([{text:'LIVE',size:120,y:105,color:'#ff4dd8'}],512,215),0.95,0.
 // plafon lantai 1 bersegmen di sekitar bukaan tangga (x 8,85..10,4, z -3,67..0,8)
 PARENT=gCeil1;
 ibox(19.25,0.1,14.6,M.ceilMat,-0.775,5.24,0).castShadow=true;
+ibox(AX+HW-0.2,0.1,-BZ-HD,M.ceilMat,(AX-HW)/2,5.24,(BZ-HD)/2).castShadow=true; // plafon annex
 ibox(1.55,0.1,3.63,M.ceilMat,9.625,5.24,-5.485);
 ibox(1.55,0.1,6.5,M.ceilMat,9.625,5.24,4.05);
-[-5.8,3.4,5.8].forEach(z=>ibox(20.5,0.3,0.26,M.dark,0,5.02,z));
+[-9.2,-5.8,3.4,5.8].forEach(z=>ibox(z<-7?AX+HW-0.2:20.5,0.3,0.26,M.dark,z<-7?(AX-HW)/2:0,5.02,z));
 [-2.9,0].forEach(z=>ibox(19.25,0.3,0.26,M.dark,-0.775,5.02,z));
 const duct1=cyl(0.27,0.27,18.6,M.potGrey,-1.1,4.82,-4.3,gCeil1,16); duct1.rotation.z=Math.PI/2;
 const duct2=cyl(0.22,0.22,19.8,M.potGrey,0,4.87,4.6,gCeil1,14); duct2.rotation.z=Math.PI/2;
@@ -1073,6 +1146,8 @@ PARENT=root;
 
 // lampu interior (intensitas siang/malam terdaftar)
 addIntLight(0xffb46b,-1.1,4.35,0.7,0.3,1.1,17,gIn1);
+addIntLight(0xffd9a0,-0.8,4.4,-8.2,0.25,0.8,13,gIn1); // dapur annex
+addIntLight(0xbfe0ea,-8.4,4.4,-8.2,0.2,0.6,9,gIn1); // toilet annex
 addIntLight(0xffa95e,-8.2,4.1,0.4,0.2,0.75,12,gIn1);
 addIntLight(0xc44dff,6.75,4.35,-2.6,0.35,1.0,11,gIn1);
 addIntLight(0xffc98a,4.2,L2Y+4.1,-0.7,0.3,1.05,16,gIn2);
@@ -1100,18 +1175,20 @@ function addHavenCollision(root, furniture = []) {
   const wx = (x1, x2, z, y1, y2) => wall(x2 - x1, y2 - y1, 0.24, (x1 + x2) / 2, (y1 + y2) / 2, z)
   const wz = (z1, z2, x, y1, y2) => wall(0.24, y2 - y1, z2 - z1, x, (y1 + y2) / 2, (z1 + z2) / 2)
   const box2 = (x1, x2, z1, z2, y1, y2) => wall(x2 - x1, y2 - y1, z2 - z1, (x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2)
-  const { halfWidth: HW, halfDepth: HD, l1Height: L1H, l2DeckY: L2, l2Height: L2H } = HAVEN_LAYOUT.model
+  const { halfWidth: HW, halfDepth: HD, annexBackZ: BZ, annexEastX: AX, l1Height: L1H, l2DeckY: L2, l2Height: L2H } = HAVEN_LAYOUT.model
   const MID_Y = 0.14 + 18 * ((L2 - 0.14) / 36) // bordes tengah tangga luar
 
   // eksterior lantai 1 (satu-satunya celah: pintu utama di depan)
   wx(-HW, -6.5, HD, 0, L1H); wx(-3.9, HW, HD, 0, L1H)
-  wx(-HW, HW, -HD, 0, L1H)
-  wz(-HD, HD, -HW, 0, L1H)
+  wx(AX, HW, -HD, 0, L1H) // belakang timur annex tetap tertutup
+  wx(-HW, AX, BZ, 0, L1H) // dinding belakang annex dapur/toilet
+  wz(BZ, -HD, AX, 0, L1H) // pipi timur annex
+  wz(BZ, HD, -HW, 0, L1H)
   wz(-HD, HD, HW, 0, L1H)
   // partisi belakang lantai 1 (celah WC & dapur) + sekat WC/dapur
   wx(-HW, -7.6, -5, 0, 5.2); wx(-6.55, 0.4, -5, 0, 5.2); wx(1.35, 4.8, -5, 0, 5.2)
-  wz(-HD, -5, -6.4, 0, 5.2)
-  wx(4.8, 8.7, -5, 0, 5.2); wz(-HD, -5, 4.8, 0, 5.2) // backdrop panggung + sekat dapur
+  wz(BZ, -5, -6.4, 0, 5.2)
+  wx(4.8, 8.7, -5, 0, 5.2); wz(BZ, -5, 4.8, 0, 5.2) // backdrop panggung + sekat dapur
   // dinding barat bawah tangga dalam (celah pintu gudang z 1,35..2,25)
   wz(-2.77, 1.35, 8.9, 0, 2.6); wz(2.25, 5.6, 8.9, 0, 2.6)
   wx(8.9, HW, 0.8, 0, 2.3); wx(8.9, HW, 2.8, 0, 1.75) // partisi gudang di bawah pijakan
@@ -1126,6 +1203,8 @@ function addHavenCollision(root, furniture = []) {
   // plafon VIP: collider khusus camera collision supaya kamera tidak
   // menembus atap saat pitch tinggi; jauh di atas kepala pemain.
   box2(-1.6, HW + 0.4, -7.5, 4.5, L2 + L2H, L2 + L2H + 0.34)
+  // parapet atap annex (di belakang pergola/VIP, bukan area rooftop)
+  wx(-HW, AX, BZ + 0.11, L2, L2 + 0.55); wz(BZ, -HD, AX - 0.11, L2, L2 + 0.55); wz(BZ, -HD, -HW + 0.11, L2, L2 + 0.55)
   // dinding belakang pergola + railing balkon/rooftop
   wx(-10.2, -1.4, -6.95, L2, L2 + 4.2)
   wz(-7.25, 7.25, -10.2, L2, L2 + 1.05)
@@ -1164,8 +1243,9 @@ function addHavenCollision(root, furniture = []) {
     m.userData.walkFloor = true
     root.add(m)
   }
-  floor(-20.5, 15.5, -10, 17.5, 0.14)          // tapak plot/teras/trotoar/parkir
+  floor(-20.5, 15.5, -13.5, 17.5, 0.14)        // tapak plot/teras/trotoar/parkir/jalan belakang
   floor(-HW, HW, -HD, HD, 0.14)                // lantai 1
+  floor(-HW, AX, BZ, -HD, 0.14)                // lantai annex dapur/toilet
   floor(-10.2, 8.85, -7.25, 7.25, L2 + 0.045)  // dek barat + VIP
   floor(8.85, 10.2, 0.8, 7.25, L2 + 0.045)     // dek timur selatan bukaan
   floor(8.85, 10.2, -7.25, -3.67, L2 + 0.045)  // dek timur utara bukaan
