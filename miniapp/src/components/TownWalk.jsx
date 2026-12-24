@@ -34,6 +34,7 @@ import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
 import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors, collectHavenMenuTables, setHavenMenuBookVisible } from '../lib/havenBar'
+import { HAVEN_MENU_FPP_SRC as havenMenuFpp } from '../assets/havenMenuFpp'
 import { HAVEN_DRINKS, pickMenuTableFromTap, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose, buildMenuSpreads, nextSpreadIndex, prevSpreadIndex, swipeSpreadDir } from '../lib/havenMenu'
 import { addBank, collectBankDoors, collectBankSeats, collectBankInteract, updateBankDoors, pickBankInteractFromTap, nearestBankInteract } from '../lib/bank'
 import {
@@ -1916,7 +1917,7 @@ function DrinkImage({ drink }) {
   const v = drink.visual
   const gid = `drink-${drink.id}`
   const liquid = `url(#${gid})`
-  const glassStroke = 'rgba(234,246,255,.75)'
+  const glassStroke = 'rgba(90,70,50,.55)'
   const straw = v.straw ? <line x1="40" y1="6" x2="34" y2="30" stroke="#e23b57" strokeWidth="3.4" strokeLinecap="round" /> : null
   const ice = v.garnish === 'ice' ? (
     <g fill="rgba(255,255,255,.75)"><rect x="24" y="26" width="9" height="9" rx="2" transform="rotate(14 28 30)" /><rect x="35" y="34" width="8" height="8" rx="2" transform="rotate(-12 39 38)" /></g>
@@ -1965,8 +1966,10 @@ function DrinkImage({ drink }) {
           <stop offset="100%" stopColor={v.color} />
         </linearGradient>
       </defs>
+      <ellipse cx="32" cy="57" rx="17" ry="3.4" fill="rgba(90,64,34,.22)" />
       {straw}
       {body}
+      <path d="M23 20 q-2 16 1 30" fill="none" stroke="rgba(255,255,255,.55)" strokeWidth="3" strokeLinecap="round" />
       {ice}
       {garnish}
     </svg>
@@ -1974,31 +1977,16 @@ function DrinkImage({ drink }) {
 }
 
 
-// Tangan prosedural memegang buku (referensi user 24 Des 2026): sudut
-// pandang orang pertama, lengan baju biru muda + tangan di tepi buku,
-// digambar SVG tanpa aset eksternal.
-function MenuHand({ side }) {
-  return (
-    <svg className={`walk-menu-hand is-${side}`} viewBox="0 0 180 220" aria-hidden="true">
-      <path d="M20 220 L52 128 Q58 108 78 104 L118 96 Q140 92 146 108 L150 132 Q152 150 136 156 L104 166 L88 220Z" fill="#f0c8a8" />
-      <path d="M118 96 Q150 84 158 104 Q164 122 146 132 L128 140 Q116 118 118 96Z" fill="#f4d2b2" />
-      <path d="M96 102 Q122 88 132 104 Q140 118 124 128 L104 134 Q94 118 96 102Z" fill="#eebd97" />
-      <path d="M74 108 Q98 94 108 108 Q114 122 98 130 L80 134 Q70 122 74 108Z" fill="#f0c8a8" />
-      <path d="M8 220 L34 150 L96 166 L84 220Z" fill="#a8c4de" />
-      <path d="M34 150 L96 166 L92 182 L30 166Z" fill="#8fb0cc" />
-    </svg>
-  )
-}
-
 function MenuBookPage({ title, drinks, onOrder, selectedId }) {
   return (
-    <div className="walk-menu-page">
+    <>
       <div className="walk-menu-page-title">{title}</div>
       <div className="walk-menu-page-items">
         {drinks.map((drink) => (
           <div key={drink.id} className={`walk-menu-book-item${selectedId === drink.id ? ' is-selected' : ''}`}>
             <DrinkImage drink={drink} />
             <div className="walk-menu-book-name">{drink.name}</div>
+            <div className="walk-menu-book-desc">{drink.desc}</div>
             <div className="walk-menu-book-buy">
               <span>{drink.price} Koin</span>
               <button type="button" className="walk-menu-order-btn" onClick={() => onOrder(drink)}>Pesan</button>
@@ -2007,7 +1995,7 @@ function MenuBookPage({ title, drinks, onOrder, selectedId }) {
         ))}
         {drinks.length === 0 && <div className="walk-menu-page-empty">THE HAVEN</div>}
       </div>
-    </div>
+    </>
   )
 }
 
@@ -2050,29 +2038,25 @@ function HavenMenuBook({ tableLabel, orderMsg, selectedId, onOrder, onClose }) {
           if (dir) goTo(dir)
         }}
       >
-        <div className="walk-menu-book-cover">
-          <div className="walk-menu-book-ribbon">MENU MINUMAN - THE HAVEN</div>
-          <div className="walk-menu-book-spread">
-            <MenuBookPage title={spread.cat.toUpperCase()} drinks={spread.left} onOrder={onOrder} selectedId={selectedId} />
-            <div className="walk-menu-book-rings" aria-hidden="true">
-              {Array.from({ length: 5 }).map((_, i) => <span key={i} />)}
-            </div>
-            <MenuBookPage title={spread.cat.toUpperCase()} drinks={spread.right} onOrder={onOrder} selectedId={selectedId} />
-            {flipDir !== 0 && <div key={`${index}-${flipDir}`} className={`walk-menu-flip-leaf ${flipDir > 0 ? 'is-next' : 'is-prev'}`} aria-hidden="true" />}
-            <button type="button" className="walk-menu-edge is-left" aria-label="Halaman sebelumnya" onClick={() => goTo(-1)} />
-            <button type="button" className="walk-menu-edge is-right" aria-label="Halaman berikutnya" onClick={() => goTo(1)} />
-          </div>
-          <div className="walk-menu-book-foot">
-            <button type="button" className="walk-menu-arrow" aria-label="Halaman sebelumnya" disabled={index === 0} onClick={() => goTo(-1)}>‹</button>
-            <span className="walk-menu-page-indicator">
-              {tableLabel} · Halaman {index + 1}/{spreads.length}
-              <span className="walk-menu-dots">{spreads.map((_, i) => <i key={i} className={i === index ? 'is-active' : ''} />)}</span>
-            </span>
-            <button type="button" className="walk-menu-arrow" aria-label="Halaman berikutnya" disabled={index === spreads.length - 1} onClick={() => goTo(1)}>›</button>
-          </div>
+        <img className="walk-menu-fpp-img" src={havenMenuFpp} alt="" draggable="false" />
+        <div className="walk-menu-book-ribbon">MENU MINUMAN - THE HAVEN</div>
+        <div className="walk-menu-page is-left">
+          <MenuBookPage title={spread.cat.toUpperCase()} drinks={spread.left} onOrder={onOrder} selectedId={selectedId} />
         </div>
-        <MenuHand side="left" />
-        <MenuHand side="right" />
+        <div className="walk-menu-page is-right">
+          <MenuBookPage title={spread.cat.toUpperCase()} drinks={spread.right} onOrder={onOrder} selectedId={selectedId} />
+        </div>
+        {flipDir !== 0 && <div key={`${index}-${flipDir}`} className={`walk-menu-flip-leaf ${flipDir > 0 ? 'is-next' : 'is-prev'}`} aria-hidden="true" />}
+        <button type="button" className="walk-menu-edge is-left" aria-label="Halaman sebelumnya" onClick={() => goTo(-1)} />
+        <button type="button" className="walk-menu-edge is-right" aria-label="Halaman berikutnya" onClick={() => goTo(1)} />
+        <div className="walk-menu-book-foot">
+          <button type="button" className="walk-menu-arrow" aria-label="Halaman sebelumnya" disabled={index === 0} onClick={() => goTo(-1)}>‹</button>
+          <span className="walk-menu-page-indicator">
+            {tableLabel} · Halaman {index + 1}/{spreads.length}
+            <span className="walk-menu-dots">{spreads.map((_, i) => <i key={i} className={i === index ? 'is-active' : ''} />)}</span>
+          </span>
+          <button type="button" className="walk-menu-arrow" aria-label="Halaman berikutnya" disabled={index === spreads.length - 1} onClick={() => goTo(1)}>›</button>
+        </div>
         <button type="button" className="walk-menu-book-close" aria-label="Tutup menu" onClick={onClose}>×</button>
       </div>
     </div>
