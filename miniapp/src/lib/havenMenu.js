@@ -164,3 +164,37 @@ export function menuBookPose(table, player, seated, progress) {
     progress: e,
   }
 }
+
+// ---- Buku menu orang pertama (referensi user 24 Des 2026) ----
+// Minuman disusun per spread halaman: 4 per spread (2 kiri, 2 kanan),
+// kategori jadi judul halaman. Lembaran digeser swipe/ketuk tepi/panah.
+export function buildMenuSpreads(drinks = HAVEN_DRINKS, perSpread = 4) {
+  const spreads = []
+  for (const cat of new Set(drinks.map((d) => d.cat))) {
+    const items = drinks.filter((d) => d.cat === cat)
+    for (let i = 0; i < items.length; i += perSpread) {
+      const chunk = items.slice(i, i + perSpread)
+      spreads.push({ cat, left: chunk.slice(0, 2), right: chunk.slice(2, 4) })
+    }
+  }
+  return spreads
+}
+
+export function clampSpreadIndex(index, total) {
+  return Math.min(Math.max(0, index), Math.max(0, total - 1))
+}
+
+export function nextSpreadIndex(index, total) {
+  return clampSpreadIndex(index + 1, total)
+}
+
+export function prevSpreadIndex(index, total) {
+  return clampSpreadIndex(index - 1, total)
+}
+
+// Swipe horizontal: geser kiri = halaman berikutnya, kanan = sebelumnya.
+// Gerakan terlalu kecil atau dominan vertikal diabaikan.
+export function swipeSpreadDir(dx, dy, threshold = 42) {
+  if (Math.abs(dx) < threshold || Math.abs(dx) < Math.abs(dy) * 1.4) return 0
+  return dx < 0 ? 1 : -1
+}

@@ -34,7 +34,7 @@ import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
 import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors, collectHavenMenuTables, setHavenMenuBookVisible } from '../lib/havenBar'
-import { HAVEN_DRINKS, HAVEN_DRINK_CATS, pickMenuTableFromTap, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose } from '../lib/havenMenu'
+import { HAVEN_DRINKS, pickMenuTableFromTap, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose, buildMenuSpreads, nextSpreadIndex, prevSpreadIndex, swipeSpreadDir } from '../lib/havenMenu'
 import { addBank, collectBankDoors, collectBankSeats, collectBankInteract, updateBankDoors, pickBankInteractFromTap, nearestBankInteract } from '../lib/bank'
 import {
   SEATED_CAM_TARGET_LIFT,
@@ -1973,6 +1973,112 @@ function DrinkImage({ drink }) {
   )
 }
 
+
+// Tangan prosedural memegang buku (referensi user 24 Des 2026): sudut
+// pandang orang pertama, lengan baju biru muda + tangan di tepi buku,
+// digambar SVG tanpa aset eksternal.
+function MenuHand({ side }) {
+  return (
+    <svg className={`walk-menu-hand is-${side}`} viewBox="0 0 180 220" aria-hidden="true">
+      <path d="M20 220 L52 128 Q58 108 78 104 L118 96 Q140 92 146 108 L150 132 Q152 150 136 156 L104 166 L88 220Z" fill="#f0c8a8" />
+      <path d="M118 96 Q150 84 158 104 Q164 122 146 132 L128 140 Q116 118 118 96Z" fill="#f4d2b2" />
+      <path d="M96 102 Q122 88 132 104 Q140 118 124 128 L104 134 Q94 118 96 102Z" fill="#eebd97" />
+      <path d="M74 108 Q98 94 108 108 Q114 122 98 130 L80 134 Q70 122 74 108Z" fill="#f0c8a8" />
+      <path d="M8 220 L34 150 L96 166 L84 220Z" fill="#a8c4de" />
+      <path d="M34 150 L96 166 L92 182 L30 166Z" fill="#8fb0cc" />
+    </svg>
+  )
+}
+
+function MenuBookPage({ title, drinks, onOrder, selectedId }) {
+  return (
+    <div className="walk-menu-page">
+      <div className="walk-menu-page-title">{title}</div>
+      <div className="walk-menu-page-items">
+        {drinks.map((drink) => (
+          <div key={drink.id} className={`walk-menu-book-item${selectedId === drink.id ? ' is-selected' : ''}`}>
+            <DrinkImage drink={drink} />
+            <div className="walk-menu-book-name">{drink.name}</div>
+            <div className="walk-menu-book-buy">
+              <span>{drink.price} Koin</span>
+              <button type="button" className="walk-menu-order-btn" onClick={() => onOrder(drink)}>Pesan</button>
+            </div>
+          </div>
+        ))}
+        {drinks.length === 0 && <div className="walk-menu-page-empty">THE HAVEN</div>}
+      </div>
+    </div>
+  )
+}
+
+// Buku menu orang pertama: dua tangan memegang buku terbuka besar,
+// lembaran digeser swipe kiri/kanan, ketuk tepi halaman, atau panah,
+// dengan animasi membalik halaman (page flip).
+function HavenMenuBook({ tableLabel, orderMsg, selectedId, onOrder, onClose }) {
+  const spreads = useMemo(() => buildMenuSpreads(HAVEN_DRINKS), [])
+  const [index, setIndex] = useState(0)
+  const [flipDir, setFlipDir] = useState(0)
+  const touchRef = useRef(null)
+  const flipTimer = useRef(null)
+  useEffect(() => () => clearTimeout(flipTimer.current), [])
+
+  const goTo = useCallback((dir) => {
+    setIndex((prev) => {
+      const next = dir > 0 ? nextSpreadIndex(prev, spreads.length) : prevSpreadIndex(prev, spreads.length)
+      if (next === prev) return prev
+      hapticSelect()
+      setFlipDir(dir)
+      clearTimeout(flipTimer.current)
+      flipTimer.current = setTimeout(() => setFlipDir(0), 460)
+      return next
+    })
+  }, [spreads.length])
+
+  const spread = spreads[index]
+  return (
+    <div className="walk-menu-book-wrap" role="dialog" aria-label="Menu minuman THE HAVEN">
+      {orderMsg && <div className="walk-menu-book-msg">{orderMsg}</div>}
+      <div
+        className="walk-menu-book"
+        onTouchStart={(e) => { const t = e.touches[0]; touchRef.current = { x: t.clientX, y: t.clientY } }}
+        onTouchEnd={(e) => {
+          const start = touchRef.current
+          touchRef.current = null
+          if (!start) return
+          const t = e.changedTouches[0]
+          const dir = swipeSpreadDir(t.clientX - start.x, t.clientY - start.y)
+          if (dir) goTo(dir)
+        }}
+      >
+        <div className="walk-menu-book-cover">
+          <div className="walk-menu-book-ribbon">MENU MINUMAN - THE HAVEN</div>
+          <div className="walk-menu-book-spread">
+            <MenuBookPage title={spread.cat.toUpperCase()} drinks={spread.left} onOrder={onOrder} selectedId={selectedId} />
+            <div className="walk-menu-book-rings" aria-hidden="true">
+              {Array.from({ length: 5 }).map((_, i) => <span key={i} />)}
+            </div>
+            <MenuBookPage title={spread.cat.toUpperCase()} drinks={spread.right} onOrder={onOrder} selectedId={selectedId} />
+            {flipDir !== 0 && <div key={`${index}-${flipDir}`} className={`walk-menu-flip-leaf ${flipDir > 0 ? 'is-next' : 'is-prev'}`} aria-hidden="true" />}
+            <button type="button" className="walk-menu-edge is-left" aria-label="Halaman sebelumnya" onClick={() => goTo(-1)} />
+            <button type="button" className="walk-menu-edge is-right" aria-label="Halaman berikutnya" onClick={() => goTo(1)} />
+          </div>
+          <div className="walk-menu-book-foot">
+            <button type="button" className="walk-menu-arrow" aria-label="Halaman sebelumnya" disabled={index === 0} onClick={() => goTo(-1)}>‹</button>
+            <span className="walk-menu-page-indicator">
+              {tableLabel} · Halaman {index + 1}/{spreads.length}
+              <span className="walk-menu-dots">{spreads.map((_, i) => <i key={i} className={i === index ? 'is-active' : ''} />)}</span>
+            </span>
+            <button type="button" className="walk-menu-arrow" aria-label="Halaman berikutnya" disabled={index === spreads.length - 1} onClick={() => goTo(1)}>›</button>
+          </div>
+        </div>
+        <MenuHand side="left" />
+        <MenuHand side="right" />
+        <button type="button" className="walk-menu-book-close" aria-label="Tutup menu" onClick={onClose}>×</button>
+      </div>
+    </div>
+  )
+}
+
 // Komponen utama
 // ---------------------------------------------------------------------------
 export default function TownWalk({ mapKey, mapName, modelUrl, character, citizenId, initialEquippedItemId, teleportTarget, onExit, onChangeMap }) {
@@ -2048,7 +2154,6 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
   // panel minuman tampil setelah buku terbuka di tangan karakter.
   const menuRef = useRef({ anim: createMenuAnim() })
   const [menuUi, setMenuUi] = useState(null) // { table, ready }
-  const [menuCat, setMenuCat] = useState(HAVEN_DRINK_CATS[0])
   const [menuSelected, setMenuSelected] = useState(null)
   const [menuOrderMsg, setMenuOrderMsg] = useState('')
   const openMenu = useCallback((table) => {
@@ -2069,10 +2174,11 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
   const handleMenuPanelReady = useCallback(() => {
     setMenuUi((prev) => (prev ? { ...prev, ready: true } : prev))
   }, [])
-  function orderDrink() {
-    if (!menuSelected || !menuUi) return
+  function orderDrink(drink) {
+    if (!drink || !menuUi) return
     hapticSelect()
-    setMenuOrderMsg(`Pesanan contoh tercatat: ${menuSelected.name} (${menuSelected.price} koin kota) di ${menuUi.table.label}. Pembayaran dan dapur/bar server menyusul, saldo contohmu belum berubah.`)
+    setMenuSelected(drink)
+    setMenuOrderMsg(`Pesanan contoh tercatat: ${drink.name} (${drink.price} koin kota) di ${menuUi.table.label}. Pembayaran dan bar server menyusul, saldo contohmu belum berubah.`)
   }
   const [interiorInfo, setInteriorInfo] = useState({ room: null, emoji: null, atDoor: false, door: null })
   // status pintu kamar yang lagi dibuka (id pintu -> true); direset tiap masuk rumah
@@ -2628,49 +2734,16 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
       {/* Menu buku THE HAVEN hanya terbuka saat meja diklik/diketuk,
           tanpa popup proximity (feedback user 24 Des 2026). */}
 
-      {/* Panel daftar minuman: tampil setelah buku terbuka di tangan */}
+      {/* Buku menu orang pertama: tampil setelah buku 3D terbuka di
+          tangan, lembaran bisa digeser (referensi user 24 Des 2026). */}
       {!interior && menuUi?.ready && ready && !rpCam && (
-        <div className="walk-menu-panel" role="dialog" aria-label="Menu minuman THE HAVEN">
-          <button type="button" className="walk-menu-close" aria-label="Tutup menu" onClick={closeMenu}>×</button>
-          <div className="walk-menu-title">📖 MENU THE HAVEN</div>
-          <div className="walk-menu-sub">{menuUi.table.label} · minuman saja · harga koin kota</div>
-          <div className="walk-menu-tabs">
-            {HAVEN_DRINK_CATS.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                className={`walk-menu-tab${cat === menuCat ? ' is-active' : ''}`}
-                onClick={() => setMenuCat(cat)}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-          <div className="walk-menu-list">
-            {HAVEN_DRINKS.filter((d) => d.cat === menuCat).map((drink) => (
-              <button
-                key={drink.id}
-                type="button"
-                className={`walk-menu-item${menuSelected?.id === drink.id ? ' is-selected' : ''}`}
-                onClick={() => { hapticSelect(); setMenuSelected(drink); setMenuOrderMsg('') }}
-              >
-                <DrinkImage drink={drink} />
-                <span className="walk-menu-item-info">
-                  <span className="walk-menu-item-name">{drink.name}</span>
-                  <span className="walk-menu-item-desc">{drink.desc}</span>
-                  <span className="walk-menu-item-price">{drink.price} koin kota</span>
-                </span>
-              </button>
-            ))}
-          </div>
-          {menuOrderMsg && <div className="walk-bank-msg">{menuOrderMsg}</div>}
-          <button type="button" className="walk-enter-btn" onClick={orderDrink} disabled={!menuSelected}>
-            {menuSelected ? `Pesan ${menuSelected.name}` : 'Pilih minuman dulu'}
-          </button>
-          <button type="button" className="walk-enter-btn walk-enter-btn-alt" onClick={closeMenu}>
-            Tutup menu, kembalikan buku
-          </button>
-        </div>
+        <HavenMenuBook
+          tableLabel={menuUi.table.label}
+          orderMsg={menuOrderMsg}
+          selectedId={menuSelected?.id}
+          onOrder={orderDrink}
+          onClose={closeMenu}
+        />
       )}
 
       {/* Pop up masuk rumah: muncul pas karakter berdiri dekat dinding rumah */}
