@@ -35,7 +35,7 @@ import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
 import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors, collectHavenMenuTables, setHavenMenuBookVisible } from '../lib/havenBar'
 import { HAVEN_MENU_FPP_SRC as havenMenuFpp } from '../assets/havenMenuFpp'
-import { HAVEN_DRINKS, pickMenuTableFromTap, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose, buildMenuSpreads, nextSpreadIndex, prevSpreadIndex, swipeSpreadDir } from '../lib/havenMenu'
+import { HAVEN_DRINKS, pickMenuTableFromTap, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose, buildMenuSpreads, nextSpreadIndex, prevSpreadIndex, swipeSpreadDir, menuFppBlend, menuFppPose, menuFppHidesCharacter, MENU_FPP_FOV, characterFppColors, recolorFppPixels } from '../lib/havenMenu'
 import { addBank, collectBankDoors, collectBankSeats, collectBankInteract, updateBankDoors, pickBankInteractFromTap, nearestBankInteract } from '../lib/bank'
 import {
   SEATED_CAM_TARGET_LIFT,
@@ -595,7 +595,7 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     })
   }, [actions])
 
-  useFrame((_, delta) => {
+  useFrame((frameState, delta) => {
     if (!stateRef.current) stateRef.current = init()
     const s = stateRef.current
     const inp = inputRef.current
@@ -615,7 +615,18 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     // Buku menu lagi dipegang: karakter diam (tidak jalan, tidak berdiri
     // otomatis dari duduk) sampai panel ditutup dan buku balik ke meja.
     const menuActive = !!menuRef?.anim && menuRef.anim.phase !== 'closed'
-    if (menuActive) { mx = 0; my = 0; inp.jump = false }
+    if (menuActive) {
+      mx = 0; my = 0; inp.jump = false
+      // Kamera FPP menu: orbit orang ketiga dibekukan persis seperti
+      // sebelum menu dibuka, drag layar tidak mengubahnya, jadi tutup
+      // menu memulihkan sudut pandang sebelumnya.
+      if (!s.fppCamSave) s.fppCamSave = { yaw: inp.yaw, pitch: inp.pitch, dist: inp.dist }
+      inp.yaw = s.fppCamSave.yaw
+      inp.pitch = s.fppCamSave.pitch
+      inp.dist = s.fppCamSave.dist
+    } else if (s.fppCamSave) {
+      s.fppCamSave = null
+    }
     const len = Math.hypot(mx, my)
     if (len > 1) {
       mx /= len
@@ -787,7 +798,7 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       const sc = Math.max(0.3, 1 - h * 0.25)
       shadow.position.set(p.x, base + 0.06, p.z)
       shadow.scale.set(sc, sc, sc)
-      shadow.visible = inp.rpFacing !== 'back'
+      shadow.visible = inp.rpFacing !== 'back' && !menuFppHidesCharacter(menuRef?.anim ? menuFppBlend(menuRef.anim) : 0)
     }
 
     // ---- kamera orbit third-person --------------------------------------------------
@@ -825,14 +836,16 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     // 'front' = kamera depan HP (selfie): lensa di depan wajah sejauh lengan,
     //           ngeliat balik ke karakter. Geser layar = muter sudut selfie.
     const rpFacing = inp.rpFacing || null
-    const wantFov = rpFacing ? RP_FOV[rpFacing] : WORLD_FOV
-    const wantNear = rpFacing ? 0.05 : 0.3
-    if (camera.fov !== wantFov || camera.near !== wantNear) {
+    // Blend kamera FPP menu: 0 = orbit orang ketiga, 1 = mata player.
+    const fppBlend = !rpFacing && menuRef?.anim?.table ? menuFppBlend(menuRef.anim) : 0
+    const wantFov = rpFacing ? RP_FOV[rpFacing] : WORLD_FOV + (MENU_FPP_FOV - WORLD_FOV) * fppBlend
+    const wantNear = rpFacing || fppBlend > 0.5 ? 0.05 : 0.3
+    if (Math.abs(camera.fov - wantFov) > 0.01 || camera.near !== wantNear) {
       camera.fov = wantFov
       camera.near = wantNear
       camera.updateProjectionMatrix()
     }
-    model.visible = rpFacing !== 'back'
+    model.visible = rpFacing !== 'back' && !menuFppHidesCharacter(fppBlend)
     if (phoneGroupRef.current) phoneGroupRef.current.visible = !rpFacing && !menuActive
     if (rpFacing === 'back') {
       const eyeY = p.y + PLAYER.height * 0.92
@@ -860,6 +873,30 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       if (camPreset && camY > camPreset.maxY) camY = camPreset.maxY
       camera.position.set(camX, camY, camZ)
       camera.lookAt(p.x, headY, p.z)
+    } else if (fppBlend > 0) {
+      // FPP beneran: kamera bertransisi dari orbit ke mata karakter
+      // menghadap meja (eye-level lantai meja), buku tangan besar di
+      // overlay bawah layar. Menutup menu membalik blend ini persis.
+      const pose = menuFppPose(p, menuRef.anim.table, !!s.seated)
+      let eyeX = pose.x
+      let eyeZ = pose.z
+      // jangan tembus dinding di belakang mata
+      if (world.castWalls2D(p.x, p.z, eyeX, eyeZ, pose.eyeY - 0.2, pose.eyeY + 0.2) < 1) {
+        eyeX = p.x
+        eyeZ = p.z
+      }
+      const sway = fppBlend >= 1 ? Math.sin(frameState.clock.elapsedTime * 1.4) * 0.008 : 0
+      const orbitLookY = s.ty - (s.seated ? SEATED_LOOK_DROP : 0)
+      const bx = camX + (eyeX - camX) * fppBlend
+      const by = camY + (pose.y + sway - camY) * fppBlend
+      const bz = camZ + (eyeZ - camZ) * fppBlend
+      camera.position.set(bx, by, bz)
+      camera.lookAt(
+        s.tx + (pose.lookX - s.tx) * fppBlend,
+        orbitLookY + (pose.lookY - orbitLookY) * fppBlend,
+        s.tz + (pose.lookZ - s.tz) * fppBlend,
+      )
+      camX = bx; camY = by; camZ = bz
     } else {
       camera.position.set(camX, camY, camZ)
       // titik pandang duduk diturunkan dari target orbit yang tinggi supaya
@@ -1449,7 +1486,10 @@ function HavenHeldBook({ root, menuRef, selfRef, seatRef, onPanelReady, onClosed
     const me = selfRef.current
     if (!me?.ready) { group.visible = false; return }
     const pose = menuBookPose(table, me, !!seatRef?.seated, menuAnimProgress(anim))
-    group.visible = true
+    // Buku 3D hanya selama terbang ke tangan; begitu kamera FPP dan
+    // buku overlay tangan besar tampil, buku 3D disembunyikan supaya
+    // tidak menghalangi pandangan mata player.
+    group.visible = menuAnimProgress(anim) < 0.85
     group.position.set(pose.x, pose.y, pose.z)
     group.rotation.order = 'YXZ'
     group.rotation.y = pose.yaw
@@ -2002,7 +2042,42 @@ function MenuBookPage({ title, drinks, onOrder, selectedId }) {
 // Buku menu orang pertama: dua tangan memegang buku terbuka besar,
 // lembaran digeser swipe kiri/kanan, ketuk tepi halaman, atau panah,
 // dengan animasi membalik halaman (page flip).
-function HavenMenuBook({ tableLabel, orderMsg, selectedId, onOrder, onClose }) {
+
+// Aset tangan+buku FPP di-recolor per karakter aktif (lengan mengikuti
+// outfit, kulit mengikuti skin tone), di-cache per kombinasi warna.
+const fppRecolorCache = new Map()
+function useFppBookSrc(character) {
+  const { sleeve, skin } = characterFppColors(character)
+  const key = `${sleeve}|${skin}`
+  const [src, setSrc] = useState(() => fppRecolorCache.get(key) || havenMenuFpp)
+  useEffect(() => {
+    const cached = fppRecolorCache.get(key)
+    if (cached) { setSrc(cached); return undefined }
+    let alive = true
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = img.naturalWidth
+        canvas.height = img.naturalHeight
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0)
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+        recolorFppPixels(imageData.data, sleeve, skin, canvas.width)
+        ctx.putImageData(imageData, 0, 0)
+        const url = canvas.toDataURL('image/webp', 0.9)
+        fppRecolorCache.set(key, url)
+        if (alive) setSrc(url)
+      } catch { if (alive) setSrc(havenMenuFpp) }
+    }
+    img.src = havenMenuFpp
+    return () => { alive = false }
+  }, [key, sleeve, skin])
+  return src
+}
+
+function HavenMenuBook({ tableLabel, orderMsg, selectedId, onOrder, onClose, character }) {
+  const fppSrc = useFppBookSrc(character)
   const spreads = useMemo(() => buildMenuSpreads(HAVEN_DRINKS), [])
   const [index, setIndex] = useState(0)
   const [flipDir, setFlipDir] = useState(0)
@@ -2038,7 +2113,7 @@ function HavenMenuBook({ tableLabel, orderMsg, selectedId, onOrder, onClose }) {
           if (dir) goTo(dir)
         }}
       >
-        <img className="walk-menu-fpp-img" src={havenMenuFpp} alt="" draggable="false" />
+        <img className="walk-menu-fpp-img" src={fppSrc} alt="" draggable="false" />
         <div className="walk-menu-book-ribbon">MENU MINUMAN - THE HAVEN</div>
         <div className="walk-menu-page is-left">
           <MenuBookPage title={spread.cat.toUpperCase()} drinks={spread.left} onOrder={onOrder} selectedId={selectedId} />
@@ -2727,7 +2802,7 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
           selectedId={menuSelected?.id}
           onOrder={orderDrink}
           onClose={closeMenu}
-        />
+        character={character} />
       )}
 
       {/* Pop up masuk rumah: muncul pas karakter berdiri dekat dinding rumah */}

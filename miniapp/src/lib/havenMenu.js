@@ -198,3 +198,138 @@ export function swipeSpreadDir(dx, dy, threshold = 42) {
   if (Math.abs(dx) < threshold || Math.abs(dx) < Math.abs(dy) * 1.4) return 0
   return dx < 0 ? 1 : -1
 }
+
+// ---- Kamera FPP beneran saat menu dibuka (user 24 Des 2026 21:07) ----
+// Bukan overlay di atas kamera orang ketiga: kamera pindah ke mata
+// karakter, menghadap meja, karakter disembunyikan, buku tangan besar
+// tampil di bawah layar. Blend mengikuti progres animasi buku, jadi
+// membuka = kamera masuk ke mata, menutup = balik ke orbit sebelumnya.
+export const MENU_FPP_EYE_STAND = 1.58 // m di atas lantai meja
+export const MENU_FPP_EYE_SEATED = 1.18
+export const MENU_FPP_FOV = 62
+export const MENU_FPP_BACK = 0.12 // kamera sedikit di belakang mata
+export const MENU_FPP_LOOK_DROP = 1.0 // pandang turun ~11 derajat ke meja
+
+export function menuFppBlend(anim) {
+  return easeInOut(menuAnimProgress(anim))
+}
+
+export function menuFppHidesCharacter(blend) {
+  return blend > 0.5
+}
+
+// Pose kamera mata player yang berdiri/duduk di `player` menghadap
+// `table`. floorY meja dipakai supaya lantai 1, teras, dan VIP
+// lantai 2 semua eye-level di lantainya sendiri.
+export function menuFppPose(player, table, seated) {
+  const dx = table.x - player.x
+  const dz = table.z - player.z
+  const len = Math.hypot(dx, dz) || 1
+  const fx = dx / len
+  const fz = dz / len
+  const eyeY = table.floorY + (seated ? MENU_FPP_EYE_SEATED : MENU_FPP_EYE_STAND)
+  return {
+    yaw: Math.atan2(dx, dz),
+    fx,
+    fz,
+    eyeY,
+    x: player.x - fx * MENU_FPP_BACK,
+    y: eyeY,
+    z: player.z - fz * MENU_FPP_BACK,
+    lookX: player.x + fx * 5,
+    lookY: eyeY - MENU_FPP_LOOK_DROP,
+    lookZ: player.z + fz * 5,
+  }
+}
+
+// ---- Warna tangan FPP mengikuti karakter aktif (user 24 Des 2026) ----
+// Belum ada sistem outfit terpisah: karakter = pilihan model (52 model
+// di lib/characters.js). Warna lengan/kulit diturunkan dari id karakter
+// aktif, dan bila nanti karakter punya field outfitSleeve/skinTone,
+// field itu yang menang. Default putih: karakter dasar user tanktop/
+// baju putih, bukan biru muda aset untuk semua orang.
+const FPP_SLEEVE_BY_PREFIX = [
+  [/^suit/, '#2b2f3a'],
+  [/^chef/, '#f5f2ea'],
+  [/^doctor/, '#f5f2ea'],
+  [/^ninja_sand/, '#c9a86a'],
+  [/^ninja/, '#23232b'],
+  [/^knight_golden/, '#c9a227'],
+  [/^knight/, '#9aa3ad'],
+  [/^bluesoldier/, '#2f5fb3'],
+  [/^soldier/, '#4a5d3a'],
+  [/^worker/, '#d97b2f'],
+  [/^kimono_female/, '#b03a5b'],
+  [/^kimono/, '#3a4a7a'],
+  [/^pirate/, '#7a3b2e'],
+  [/^viking/, '#6b4a2f'],
+  [/^witch/, '#5b3a8a'],
+  [/^wizard/, '#3a4a9a'],
+  [/^cowboy/, '#8a5a33'],
+  [/^oldclassy/, '#3a3230'],
+  [/^zombie/, '#5a6b4a'],
+  [/^goblin/, '#6b5a3a'],
+  [/^elf/, '#3f7a5a'],
+  [/^cow$/, '#f0ead8'],
+  [/^pug$/, '#c9a878'],
+  [/^casual2/, '#2f7a7a'],
+  [/^casual3/, '#d9a62f'],
+  [/^casual_female/, '#d97a9a'],
+]
+const FPP_SKIN_BY_PREFIX = [
+  [/^goblin/, '#7fae56'],
+  [/^zombie/, '#9ab08a'],
+  [/^elf/, '#f2d5c0'],
+  [/^cow$/, '#e8dcc8'],
+  [/^pug$/, '#c9a878'],
+]
+export const FPP_DEFAULT_SLEEVE = '#f7f4ec'
+export const FPP_DEFAULT_SKIN = '#e8b898'
+
+export function characterFppColors(character) {
+  const id = character?.id || ''
+  const sleeve = character?.outfitSleeve
+    || FPP_SLEEVE_BY_PREFIX.find(([re]) => re.test(id))?.[1]
+    || FPP_DEFAULT_SLEEVE
+  const skin = character?.skinTone
+    || FPP_SKIN_BY_PREFIX.find(([re]) => re.test(id))?.[1]
+    || FPP_DEFAULT_SKIN
+  return { sleeve, skin }
+}
+
+function hexRgb(hex) {
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+// Recolor piksel aset tangan+buku: lengan biru muda -> warna outfit,
+// kulit tangan -> skin tone karakter, shading asli dipertahankan lewat
+// luminance. Halaman krem dan buku cokelat tidak disentuh (ambang
+// saturasi/luminance di bawah memisahkannya dari kulit/lengan).
+export function recolorFppPixels(data, sleeveHex, skinHex, width = 0) {
+  const [sr, sg, sb] = hexRgb(sleeveHex)
+  const [kr, kg, kb] = hexRgb(skinHex)
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3]
+    if (a < 8) continue
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+    const isSleeve = b > r + 18 && b >= g && lum > 0.35
+    // Kulit hanya di zona tangan (sisi kiri/kanan aset) supaya noda
+    // shading halaman krem di tengah tidak ikut ter-recolor.
+    const px = width ? (i / 4) % width : 0
+    const inHandZone = !width || px < width * 0.26 || px > width * 0.74
+    const isSkin = inHandZone && r - b > 42 && g - b > 12 && r > g && lum > 0.3 && lum < 0.92
+    if (isSleeve) {
+      const k = 0.45 + lum * 0.75
+      data[i] = Math.min(255, sr * k)
+      data[i + 1] = Math.min(255, sg * k)
+      data[i + 2] = Math.min(255, sb * k)
+    } else if (isSkin) {
+      const k = 0.5 + lum * 0.72
+      data[i] = Math.min(255, kr * k)
+      data[i + 1] = Math.min(255, kg * k)
+      data[i + 2] = Math.min(255, kb * k)
+    }
+  }
+  return data
+}
