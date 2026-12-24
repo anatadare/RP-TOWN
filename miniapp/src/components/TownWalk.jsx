@@ -2409,15 +2409,43 @@ function HavenMenuBook({ tableLabel, orderMsg, selectedId, onOrder, onClose, cha
 }
 
 
-// HUD biliard: drag di layar buat memutar bidikan mengelilingi bola
-// putih, geser tenaga, tahan/klik Pukul. Overlay ini di atas zona
-// joystick/kamera, jadi sentuhan tidak bentrok dengan jalan/kamera.
+// HUD biliard UI A satu jempol minimal (user 24 Des 2026): TANPA bar
+// atas/judul/skor permanen. Drag layar memutar bidikan, panah kiri
+// bawah bidik halus, meter tenaga vertikal kanan, tombol Pukul bulat
+// besar tahan-lepas. Info bola masuk/foul/menang/kalah hanya toast
+// kecil sebentar. Overlay di atas zona joystick/kamera.
 function HavenBilliardHud({ ui, billiardRef, onClose, onRack }) {
   const [power, setPower] = useState(55)
+  const [toast, setToast] = useState('')
   const dragRef = useRef(null)
   const holdRef = useRef(null)
+  const fineRef = useRef(null)
+  const toastTimer = useRef(null)
+  const lastMsgRef = useRef('')
   const game = billiardRef.game
   const aiming = ui.phase === 'aim'
+
+  // Toast status: muncul saat pesan game berubah setelah pukulan
+  // pertama (bola masuk/foul/selesai), hilang sendiri. Pesan awal
+  // instruksi tidak jadi toast karena sudah ada hint bawah.
+  useEffect(() => {
+    const key = `${ui.shots}|${ui.phase}|${ui.message}`
+    if (key === lastMsgRef.current) return
+    lastMsgRef.current = key
+    if (ui.shots === 0 && ui.phase !== 'over') return
+    const text = ui.phase === 'over'
+      ? `${ui.message} Skor akhir ${ui.pocketed.length}/15 \u00b7 ${ui.shots} pukulan.`
+      : ui.message
+    setToast(text)
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(''), ui.phase === 'over' ? 5200 : 2600)
+  }, [ui.shots, ui.phase, ui.message, ui.pocketed.length])
+
+  useEffect(() => () => {
+    if (holdRef.current) clearInterval(holdRef.current.timer)
+    if (fineRef.current) clearInterval(fineRef.current)
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+  }, [])
 
   function setPowerBoth(v) {
     const clamped = Math.min(100, Math.max(5, Math.round(v)))
@@ -2434,8 +2462,10 @@ function HavenBilliardHud({ ui, billiardRef, onClose, onRack }) {
   }
   function holdStart(e) {
     e.preventDefault()
-    if (!aiming) return
+    if (!aiming || holdRef.current) return
+    e.currentTarget.setPointerCapture?.(e.pointerId)
     const start = performance.now()
+    setPowerBoth(15)
     holdRef.current = { start, timer: setInterval(() => {
       const t = (performance.now() - start) / 900
       setPowerBoth(15 + Math.min(1, t) * 85)
@@ -2446,6 +2476,26 @@ function HavenBilliardHud({ ui, billiardRef, onClose, onRack }) {
     clearInterval(holdRef.current.timer)
     holdRef.current = null
     doShoot()
+  }
+  function holdCancel() {
+    if (!holdRef.current) return
+    clearInterval(holdRef.current.timer)
+    holdRef.current = null
+  }
+  // Bidik halus: tahan panah, bidikan berputar pelan dan presisi.
+  function fineStart(dir) {
+    return (e) => {
+      e.preventDefault()
+      if (!aiming || fineRef.current) return
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      game.angle += dir * 0.004
+      fineRef.current = setInterval(() => { game.angle += dir * 0.0032 }, 16)
+    }
+  }
+  function fineEnd() {
+    if (!fineRef.current) return
+    clearInterval(fineRef.current)
+    fineRef.current = null
   }
   return (
     <div className="walk-pool" role="dialog" aria-label="Biliard VIP THE HAVEN">
@@ -2466,48 +2516,68 @@ function HavenBilliardHud({ ui, billiardRef, onClose, onRack }) {
         onPointerUp={() => { dragRef.current = null }}
         onPointerCancel={() => { dragRef.current = null }}
       />
-      <div className="walk-pool-top">
-        <div className="walk-pool-title">🎱 Biliard VIP · latihan solo</div>
-        <div className="walk-pool-score">
-          Masuk {ui.pocketed.length}/15 · Sisa {ui.remaining} · Pukulan {ui.shots}
+      {toast && <div className="walk-pool-toast" role="status">{toast}</div>}
+      <div className="walk-pool-corner">
+        <div className="walk-pool-corner-item">
+          <button type="button" className="walk-pool-icon-btn" aria-label="Keluar dari biliard" onClick={onClose}>
+            <span aria-hidden="true">\u2190|</span>
+          </button>
+          <span className="walk-pool-corner-label">Keluar</span>
         </div>
-        <div className="walk-pool-tray" aria-label="Bola yang sudah masuk">
-          {ui.pocketed.length === 0 && <span className="walk-pool-tray-empty">Belum ada bola masuk</span>}
-          {ui.pocketed.map((n) => (
-            <span
-              key={n}
-              className={`walk-pool-chip${poolBallStripe(n) ? ' is-stripe' : ''}`}
-              style={{ '--chip': poolBallColor(n) }}
-            >{n}</span>
-          ))}
+        <div className="walk-pool-corner-item">
+          <button
+            type="button" className="walk-pool-icon-btn" aria-label="Rack ulang"
+            disabled={ui.phase === 'rolling'} onClick={onRack}
+          >
+            <span aria-hidden="true">\u21bb</span>
+          </button>
+          <span className="walk-pool-corner-label">Rack</span>
         </div>
-        <div className="walk-pool-msg" role="status">{ui.message}</div>
       </div>
-      <div className="walk-pool-controls">
-        <button type="button" className="walk-pool-btn" onClick={onClose}>Keluar</button>
-        <button type="button" className="walk-pool-btn" onClick={onRack}>Rack ulang</button>
-        <label className="walk-pool-power">
-          <span>Tenaga {power}%</span>
-          <input
-            type="range" min="5" max="100" value={power}
-            aria-label="Tenaga pukulan"
+      <div className="walk-pool-fine">
+        <div className="walk-pool-fine-btns">
+          <button
+            type="button" className="walk-pool-fine-btn" aria-label="Bidik halus ke kiri"
             disabled={!aiming}
-            onChange={(e) => setPowerBoth(Number(e.target.value))}
-          />
-        </label>
-        <button
-          type="button"
-          className="walk-pool-shoot"
-          disabled={!aiming}
-          onPointerDown={holdStart}
-          onPointerUp={holdEnd}
-          onPointerCancel={() => { if (holdRef.current) { clearInterval(holdRef.current.timer); holdRef.current = null } }}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          {ui.phase === 'rolling' ? 'Meluncur…' : ui.phase === 'over' ? 'Selesai' : 'Pukul'}
-        </button>
+            onPointerDown={fineStart(-1)} onPointerUp={fineEnd}
+            onPointerCancel={fineEnd} onContextMenu={(e) => e.preventDefault()}
+          >\u2039</button>
+          <button
+            type="button" className="walk-pool-fine-btn" aria-label="Bidik halus ke kanan"
+            disabled={!aiming}
+            onPointerDown={fineStart(1)} onPointerUp={fineEnd}
+            onPointerCancel={fineEnd} onContextMenu={(e) => e.preventDefault()}
+          >\u203a</button>
+        </div>
+        <span className="walk-pool-fine-label">bidik halus</span>
       </div>
-      <div className="walk-pool-hint">Geser kiri-kanan buat bidik · tahan Pukul buat isi tenaga, lepas buat memukul</div>
+      {ui.shots === 0 && (
+        <div className="walk-pool-hint">Geser layar buat bidik</div>
+      )}
+      <div className="walk-pool-power-meter" aria-label={`Tenaga ${power} persen`}>
+        <span className="walk-pool-power-label">Tenaga</span>
+        <span className="walk-pool-power-pct">{power}%</span>
+        <div className="walk-pool-power-track">
+          <div className="walk-pool-power-fill" style={{ height: `${power}%` }} />
+          <div className="walk-pool-power-knob" style={{ bottom: `calc(${power}% - 7px)` }} />
+        </div>
+        <span className="walk-pool-power-bolt" aria-hidden="true">\u26a1</span>
+      </div>
+      <button
+        type="button"
+        className="walk-pool-shoot"
+        disabled={!aiming}
+        aria-label="Tahan untuk isi tenaga, lepas untuk memukul"
+        onPointerDown={holdStart}
+        onPointerUp={holdEnd}
+        onPointerCancel={holdCancel}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <span className="walk-pool-shoot-main">
+          {ui.phase === 'rolling' ? 'Meluncur\u2026' : ui.phase === 'over' ? 'Selesai' : 'Pukul'}
+        </span>
+        {aiming && <span className="walk-pool-shoot-sub">tahan-lepas</span>}
+      </button>
     </div>
   )
 }
