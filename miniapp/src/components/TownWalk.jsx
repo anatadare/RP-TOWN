@@ -33,7 +33,8 @@ import { addPantaiHouses, pantaiBackdropTransform } from '../lib/pantaiHouses'
 import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
-import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors, collectHavenMenuTables, setHavenMenuBookVisible } from '../lib/havenBar'
+import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors, collectHavenMenuTables, setHavenMenuBookVisible, collectHavenBilliard } from '../lib/havenBar'
+import { createBilliardGame, resetRack, shoot as shootBilliard, stepBilliard, aimGuide, billiardUiSnapshot, poolLocalToWorld, billiardCamPose, billiardBlendStep, billiardHidesCharacter, pickBilliardFromTap, poolBallColor, poolBallStripe, POOL_TABLE } from '../lib/havenBilliard'
 import { HAVEN_MENU_FPP_SRC as havenMenuFpp } from '../assets/havenMenuFpp'
 import { HAVEN_DRINKS, pickMenuTableFromTap, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose, buildMenuSpreads, nextSpreadIndex, prevSpreadIndex, swipeSpreadDir, menuFppBlend, menuFppPose, menuFppHidesCharacter, MENU_FPP_FOV, characterFppColors, recolorFppPixels, menuOpenGate } from '../lib/havenMenu'
 import { addBank, collectBankDoors, collectBankSeats, collectBankInteract, updateBankDoors, pickBankInteractFromTap, nearestBankInteract } from '../lib/bank'
@@ -474,7 +475,7 @@ function prepareWalkScene(scene, waterDrop = 0, interiorPlan = null, landExpand 
 // Karakter + fisika + kamera. Semua di satu useFrame supaya urutannya pasti:
 // input -> fisika -> posisi model -> animasi -> kamera.
 // ---------------------------------------------------------------------------
-function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies, onReady, equippedPhone, phoneFoldT, camPreset, seatRef = null, onSeatChange = null, menuRef = null }) {
+function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies, onReady, equippedPhone, phoneFoldT, camPreset, seatRef = null, onSeatChange = null, menuRef = null, billiardRef = null }) {
   const { scene: charScene, animations } = useGLTF(character.modelUrl)
   const { camera } = useThree()
 
@@ -618,9 +619,21 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     // berdiri, dan menu ditutup aman bersamaan (kamera FPP balik ke
     // orbit lewat blend animasi tutup, tidak nyangkut FPP).
     const menuActive = !!menuRef?.anim && menuRef.anim.phase !== 'closed'
+    // Mode biliard: karakter dibekukan di samping meja selama main +
+    // transisi kamera keluar, orbit disimpan persis seperti menu FPP.
+    const billiardActive = !!billiardRef && (billiardRef.active || billiardRef.blend > 0)
     const standFromMenu = menuActive && s.seated && s.seatPhase === 'seated' &&
       shouldStand(Math.hypot(mx, my), inp.jump)
     if (standFromMenu && menuRef.requestClose) menuRef.requestClose()
+    if (billiardActive) {
+      mx = 0; my = 0; inp.jump = false
+      if (!s.poolCamSave) s.poolCamSave = { yaw: inp.yaw, pitch: inp.pitch, dist: inp.dist }
+      inp.yaw = s.poolCamSave.yaw
+      inp.pitch = s.poolCamSave.pitch
+      inp.dist = s.poolCamSave.dist
+    } else if (s.poolCamSave) {
+      s.poolCamSave = null
+    }
     if (menuActive && !standFromMenu) {
       mx = 0; my = 0; inp.jump = false
       // Kamera FPP menu: orbit orang ketiga dibekukan persis seperti
@@ -804,7 +817,7 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       const sc = Math.max(0.3, 1 - h * 0.25)
       shadow.position.set(p.x, base + 0.06, p.z)
       shadow.scale.set(sc, sc, sc)
-      shadow.visible = inp.rpFacing !== 'back' && !menuFppHidesCharacter(menuRef?.anim ? menuFppBlend(menuRef.anim) : 0)
+      shadow.visible = inp.rpFacing !== 'back' && !menuFppHidesCharacter(menuRef?.anim ? menuFppBlend(menuRef.anim) : 0) && !billiardHidesCharacter(billiardRef?.blend || 0)
     }
 
     // ---- kamera orbit third-person --------------------------------------------------
@@ -851,8 +864,8 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       camera.near = wantNear
       camera.updateProjectionMatrix()
     }
-    model.visible = rpFacing !== 'back' && !menuFppHidesCharacter(fppBlend)
-    if (phoneGroupRef.current) phoneGroupRef.current.visible = !rpFacing && !menuActive
+    model.visible = rpFacing !== 'back' && !menuFppHidesCharacter(fppBlend) && !billiardHidesCharacter(billiardRef?.blend || 0)
+    if (phoneGroupRef.current) phoneGroupRef.current.visible = !rpFacing && !menuActive && !billiardActive
     if (rpFacing === 'back') {
       const eyeY = p.y + PLAYER.height * 0.92
       const fx = -Math.sin(inp.yaw), fz = -Math.cos(inp.yaw)
@@ -879,6 +892,22 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
       if (camPreset && camY > camPreset.maxY) camY = camPreset.maxY
       camera.position.set(camX, camY, camZ)
       camera.lookAt(p.x, headY, p.z)
+    } else if ((billiardRef?.blend || 0) > 0 && billiardRef.table) {
+      // Kamera mode biliard: transisi dari orbit ke samping-atas meja,
+      // seluruh meja terlihat, sumbu panjang horizontal di landscape.
+      const blend = billiardRef.blend
+      const aspect = camera.aspect || 16 / 9
+      const pose = billiardCamPose(billiardRef.table, aspect)
+      const bx = camX + (pose.x - camX) * blend
+      const by = camY + (pose.y - camY) * blend
+      const bz = camZ + (pose.z - camZ) * blend
+      camera.position.set(bx, by, bz)
+      camera.lookAt(
+        s.tx + (pose.lookX - s.tx) * blend,
+        s.ty + (pose.lookY - s.ty) * blend,
+        s.tz + (pose.lookZ - s.tz) * blend,
+      )
+      camX = bx; camY = by; camZ = bz
     } else if (fppBlend > 0) {
       // FPP beneran: kamera bertransisi dari orbit ke mata karakter
       // menghadap meja (eye-level lantai meja), buku tangan besar di
@@ -1371,10 +1400,14 @@ function DistanceCuller({ root, selfRef, spawn }) {
 // karakter dalam jangkauan (lib/havenSeatUx.js). Klik di tempat lain
 // menutup popup, menjauh dari furniture juga menutupnya. seatRef.near
 // tetap diisi diam-diam 5x/detik buat jalan pintas keyboard E/F.
-function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef = null, onMenuOpen = null, onMenuBlocked = null }) {
+function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef = null, onMenuOpen = null, onMenuBlocked = null, billiardRef = null, onBilliardOpen = null }) {
   const seats = useMemo(() => [...collectHavenSeats(root), ...collectBankSeats(root)], [root])
   const bankPoints = useMemo(() => collectBankInteract(root), [root])
   const menuTables = useMemo(() => collectHavenMenuTables(root), [root])
+  const billiardTable = useMemo(() => collectHavenBilliard(root), [root])
+  useEffect(() => {
+    if (billiardRef && billiardTable) billiardRef.table = billiardTable
+  }, [billiardRef, billiardTable])
   useEffect(() => {
     if (menuRef) menuRef.hideBook = (id) => setHavenMenuBookVisible(root, id, false)
   }, [root, menuRef])
@@ -1383,6 +1416,7 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
   useEffect(() => {
     seatRef.tap = (ndcX, ndcY) => {
       if (menuRef?.anim && menuRef.anim.phase !== 'closed') return null
+      if (billiardRef?.active) return null
       const me = selfRef.current
       const dir = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera).sub(camera.position).normalize()
       if (!seatRef.seated) {
@@ -1407,6 +1441,18 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
       const seatRay = seatPick
         ? rayDistanceToPoint({ x: seatPick.x, y: seatPick.y + 0.55, z: seatPick.z }, camera.position, dir).rayDist
         : Infinity
+      // Klik meja biliard VIP = masuk mode main (bukan buku menu,
+      // meja ini memang tidak diberi buku). Menang bila sinarnya
+      // paling tepat dibanding kursi/menu di sekitarnya.
+      const poolPick = !seatRef.seated
+        ? pickBilliardFromTap(billiardTable, me, camera.position, dir)
+        : null
+      if (poolPick && poolPick.rayDist <= seatRay &&
+        (!menuPick || poolPick.rayDist <= menuPick.rayDist)) {
+        if (onSeatUi) onSeatUi(null)
+        if (onBilliardOpen) onBilliardOpen(poolPick.table)
+        return poolPick.table
+      }
       if (menuPick && menuPick.rayDist <= seatRay) {
         const gate = menuOpenGate(seatRef.seated, menuPick.table, menuTables)
         if (!gate.ok) {
@@ -1427,7 +1473,7 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
       seatRef.near = null
       if (onSeatUi) onSeatUi(null)
     }
-  }, [seats, bankPoints, menuTables, root, camera, selfRef, seatRef, onSeatUi, onBankInteract, menuRef, onMenuOpen, onMenuBlocked])
+  }, [seats, bankPoints, menuTables, billiardTable, root, camera, selfRef, seatRef, onSeatUi, onBankInteract, menuRef, onMenuOpen, onMenuBlocked, billiardRef, onBilliardOpen])
   useFrame((_, delta) => {
     state.current.acc += delta
     if (state.current.acc < 0.2) return
@@ -1550,7 +1596,211 @@ function HavenHeldBook({ root, menuRef, selfRef, seatRef, onPanelReady, onClosed
   )
 }
 
-function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, teleportTarget, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef, onMenuOpen, onMenuBlocked, onMenuPanelReady, onMenuClosed }) {
+
+// Biliard VIP lantai 2 yang benar-benar bisa dimainkan (user 24 Des
+// 2026): bola dinamis di meja aktual, fisika lib/havenBilliard.js,
+// stik + garis bidik saat membidik, suara klik prosedural ringan.
+// Geometri bola bersama, tekstur nomor kecil 128x64 per bola, fisika
+// hanya jalan saat mode main aktif dan bola bergerak.
+function poolBallTexture(n) {
+  const c = document.createElement('canvas')
+  c.width = 128
+  c.height = 64
+  const g = c.getContext('2d')
+  const color = poolBallColor(n)
+  g.fillStyle = '#f7f3e8'
+  g.fillRect(0, 0, 128, 64)
+  if (n > 0 && !poolBallStripe(n)) {
+    g.fillStyle = color
+    g.fillRect(0, 0, 128, 64)
+  } else if (n > 0) {
+    g.fillStyle = color
+    g.fillRect(0, 17, 128, 30)
+  }
+  if (n > 0) {
+    for (const cx of [32, 96]) {
+      g.fillStyle = '#f7f3e8'
+      g.beginPath(); g.arc(cx, 32, 11, 0, Math.PI * 2); g.fill()
+      g.fillStyle = '#1c1c20'
+      g.font = '700 13px Arial, sans-serif'
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      g.fillText(String(n), cx, 33)
+    }
+  } else {
+    g.fillStyle = 'rgba(194,46,46,.75)'
+    for (const cx of [32, 96]) { g.beginPath(); g.arc(cx, 32, 2.4, 0, Math.PI * 2); g.fill() }
+  }
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 2
+  return t
+}
+
+function HavenBilliard({ root, billiardRef, onUi }) {
+  const table = useMemo(() => collectHavenBilliard(root), [root])
+  const ballRefs = useRef([])
+  const cueRef = useRef(null)
+  const ghostRef = useRef(null)
+  const prevPos = useRef(new Map())
+  const lastUi = useRef('')
+  const audioRef = useRef(null)
+  const lastClickAt = useRef(0)
+  const ballGeo = useMemo(() => new THREE.SphereGeometry(POOL_TABLE.ballR * 1.25, 20, 14), [])
+  const ballMats = useMemo(() => Array.from({ length: 16 }, (_, n) => new THREE.MeshStandardMaterial({
+    map: poolBallTexture(n), roughness: 0.22, metalness: 0.02,
+  })), [])
+  const aimLine = useMemo(() => {
+    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()])
+    const mat = new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.09, gapSize: 0.06, transparent: true, opacity: 0.85 })
+    const line = new THREE.Line(geo, mat)
+    line.frustumCulled = false
+    line.visible = false
+    return line
+  }, [])
+  useEffect(() => {
+    if (billiardRef && table) billiardRef.table = table
+    // bola dekorasi statis diganti bola dinamis ini
+    root.traverse((o) => { if (o.name === 'HavenPoolDecor') o.visible = false })
+  }, [root, billiardRef, table])
+  useEffect(() => () => {
+    ballGeo.dispose()
+    ballMats.forEach((m) => { m.map?.dispose(); m.dispose() })
+    aimLine.geometry.dispose()
+    aimLine.material.dispose()
+  }, [ballGeo, ballMats, aimLine])
+
+  function playClick(strength, pocket) {
+    const now = performance.now()
+    if (now - lastClickAt.current < 45) return
+    lastClickAt.current = now
+    try {
+      if (!audioRef.current) audioRef.current = new (window.AudioContext || window.webkitAudioContext)()
+      const ctx = audioRef.current
+      if (ctx.state === 'suspended') ctx.resume()
+      const t = ctx.currentTime
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(pocket ? 520 : 1500 + strength * 900, t)
+      osc.frequency.exponentialRampToValueAtTime(pocket ? 180 : 700, t + 0.07)
+      gain.gain.setValueAtTime(Math.min(0.16, 0.03 + strength * 0.13), t)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + (pocket ? 0.22 : 0.08))
+      osc.connect(gain).connect(ctx.destination)
+      osc.start(t)
+      osc.stop(t + 0.24)
+    } catch { /* suara opsional */ }
+  }
+
+  useFrame((_, delta) => {
+    const ref = billiardRef
+    if (!ref || !table) return
+    const dt = Math.min(delta, 0.05)
+    ref.blend = billiardBlendStep(ref.blend || 0, !!ref.active, dt)
+    const game = ref.game
+    if (ref.active && game.phase === 'rolling') {
+      const events = stepBilliard(game, dt)
+      for (const ev of events) {
+        if (ev.type === 'pocket' || ev.type === 'cuePocket') playClick(1, true)
+        else if (ev.strength > 0.08) playClick(ev.strength, false)
+      }
+    }
+    // sinkron HUD hanya saat ringkasan berubah
+    if (ref.active && onUi) {
+      const snap = billiardUiSnapshot(game)
+      const key = JSON.stringify(snap)
+      if (key !== lastUi.current) { lastUi.current = key; onUi(snap) }
+    }
+    const aiming = ref.active && game.phase === 'aim'
+    for (const b of game.balls) {
+      const mesh = ballRefs.current[b.n]
+      if (!mesh) continue
+      mesh.visible = b.active
+      if (!b.active) continue
+      const w = poolLocalToWorld(table, b.x, b.z)
+      const prev = prevPos.current.get(b.n)
+      if (prev) {
+        const dx = w.x - prev.x
+        const dz = w.z - prev.z
+        const dist = Math.hypot(dx, dz)
+        if (dist > 1e-6) {
+          const axis = new THREE.Vector3(dz / dist, 0, -dx / dist)
+          const q = new THREE.Quaternion().setFromAxisAngle(axis, dist / (POOL_TABLE.ballR * 1.25))
+          mesh.quaternion.premultiply(q)
+        }
+      }
+      prevPos.current.set(b.n, { x: w.x, z: w.z })
+      mesh.position.set(w.x, w.y, w.z)
+    }
+    // garis bidik + cincin hantu titik kontak
+    if (aiming) {
+      const guide = aimGuide(game)
+      const a = poolLocalToWorld(table, guide.from.x, guide.from.z)
+      const bpos = poolLocalToWorld(table, guide.to.x, guide.to.z)
+      const pos = aimLine.geometry.attributes.position
+      pos.setXYZ(0, a.x, a.y + 0.01, a.z)
+      pos.setXYZ(1, bpos.x, bpos.y + 0.01, bpos.z)
+      pos.needsUpdate = true
+      aimLine.computeLineDistances()
+      aimLine.visible = true
+      if (ghostRef.current) {
+        ghostRef.current.visible = guide.contact !== null
+        ghostRef.current.position.set(bpos.x, table.y - POOL_TABLE.ballR * 1.25 + 0.012, bpos.z)
+      }
+    } else {
+      aimLine.visible = false
+      if (ghostRef.current) ghostRef.current.visible = false
+    }
+    // stik cue di belakang bola putih, ditarik sesuai tenaga
+    const cueMesh = cueRef.current
+    if (cueMesh) {
+      const striking = ref.strikeUntil && performance.now() < ref.strikeUntil
+      cueMesh.visible = aiming || striking
+      if (cueMesh.visible) {
+        const cue = game.balls[0]
+        const w = poolLocalToWorld(table, cue.x, cue.z)
+        // arah bidik lokal (u,v) -> dunia: u ke +z, v ke -x
+        const dir = new THREE.Vector3(-Math.sin(game.angle), 0, Math.cos(game.angle)).normalize()
+        const pull = striking ? 0.02 : 0.1 + (ref.power || 0.5) * 0.3
+        const tipDist = POOL_TABLE.ballR * 1.25 + pull
+        const len = 1.75
+        const center = new THREE.Vector3(w.x, w.y + 0.035, w.z)
+          .addScaledVector(dir, -(tipDist + len / 2))
+        cueMesh.position.copy(center)
+        const axis = dir.clone()
+        axis.y = 0.06
+        axis.normalize()
+        cueMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis)
+      }
+    }
+  })
+
+  if (!table) return null
+  return (
+    <group>
+      {Array.from({ length: 16 }, (_, n) => (
+        <mesh
+          key={n}
+          ref={(m) => { ballRefs.current[n] = m }}
+          geometry={ballGeo}
+          material={ballMats[n]}
+          castShadow
+        />
+      ))}
+      <primitive object={aimLine} />
+      <mesh ref={ghostRef} rotation-x={-Math.PI / 2} visible={false}>
+        <ringGeometry args={[POOL_TABLE.ballR * 1.25 * 0.82, POOL_TABLE.ballR * 1.25, 24]} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={0.75} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh ref={cueRef} visible={false}>
+        <cylinderGeometry args={[0.013, 0.027, 1.75, 10]} />
+        <meshStandardMaterial color="#c9a06a" roughness={0.45} />
+      </mesh>
+    </group>
+  )
+}
+
+function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, teleportTarget, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef, onMenuOpen, onMenuBlocked, onMenuPanelReady, onMenuClosed, billiardRef, onBilliardOpen, onBilliardUi }) {
   const { scene } = useGLTF(modelUrl)
   const cached = useMemo(() => getWalkCache(scene, modelUrl), [scene, modelUrl])
   const { built, world } = cached
@@ -1607,6 +1857,7 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         seatRef={seatRef}
         onSeatChange={onSeatUi}
         menuRef={menuRef}
+        billiardRef={billiardRef}
       />
       <RemotePlayers peersRef={net.peersRef} peerIds={net.peerIds} selfRef={selfRef} bubblesRef={net.bubblesRef} world={world} />
       {enterable && <NearHouseWatcher buildings={visitBuildings} selfRef={selfRef} onNear={onNearHouse} />}
@@ -1614,7 +1865,8 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         <DoorSystem doors={built.data.doors} root={built.root} world={world} selfRef={selfRef} doorRt={doorRt} onNear={onNearDoor} />
       )}
       <HavenDoorAnimator root={built.root} selfRef={selfRef} />
-      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} onBankInteract={onBankInteract} onBankNear={onBankNear} menuRef={menuRef} onMenuOpen={onMenuOpen} onMenuBlocked={onMenuBlocked} />}
+      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} onBankInteract={onBankInteract} onBankNear={onBankNear} menuRef={menuRef} onMenuOpen={onMenuOpen} onMenuBlocked={onMenuBlocked} billiardRef={billiardRef} onBilliardOpen={onBilliardOpen} />}
+      {billiardRef && <HavenBilliard root={built.root} billiardRef={billiardRef} onUi={onBilliardUi} />}
       {menuRef && <HavenHeldBook root={built.root} menuRef={menuRef} selfRef={selfRef} seatRef={seatRef} onPanelReady={onMenuPanelReady} onClosed={onMenuClosed} />}
       {isLpm && <DistanceCuller root={built.root} selfRef={selfRef} spawn={spawn} />}
     </>
@@ -2156,6 +2408,110 @@ function HavenMenuBook({ tableLabel, orderMsg, selectedId, onOrder, onClose, cha
   )
 }
 
+
+// HUD biliard: drag di layar buat memutar bidikan mengelilingi bola
+// putih, geser tenaga, tahan/klik Pukul. Overlay ini di atas zona
+// joystick/kamera, jadi sentuhan tidak bentrok dengan jalan/kamera.
+function HavenBilliardHud({ ui, billiardRef, onClose, onRack }) {
+  const [power, setPower] = useState(55)
+  const dragRef = useRef(null)
+  const holdRef = useRef(null)
+  const game = billiardRef.game
+  const aiming = ui.phase === 'aim'
+
+  function setPowerBoth(v) {
+    const clamped = Math.min(100, Math.max(5, Math.round(v)))
+    setPower(clamped)
+    billiardRef.power = clamped / 100
+  }
+  function doShoot() {
+    if (!aiming) return
+    hapticSelect()
+    billiardRef.strikeUntil = performance.now() + 150
+    setTimeout(() => {
+      shootBilliard(game, billiardRef.power || power / 100)
+    }, 150)
+  }
+  function holdStart(e) {
+    e.preventDefault()
+    if (!aiming) return
+    const start = performance.now()
+    holdRef.current = { start, timer: setInterval(() => {
+      const t = (performance.now() - start) / 900
+      setPowerBoth(15 + Math.min(1, t) * 85)
+    }, 40) }
+  }
+  function holdEnd() {
+    if (!holdRef.current) return
+    clearInterval(holdRef.current.timer)
+    holdRef.current = null
+    doShoot()
+  }
+  return (
+    <div className="walk-pool" role="dialog" aria-label="Biliard VIP THE HAVEN">
+      <div
+        className="walk-pool-aim"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          dragRef.current = { x: e.clientX, y: e.clientY }
+        }}
+        onPointerMove={(e) => {
+          const d = dragRef.current
+          if (!d || !aiming) return
+          const dx = e.clientX - d.x
+          d.x = e.clientX
+          d.y = e.clientY
+          game.angle += dx * 0.0052
+        }}
+        onPointerUp={() => { dragRef.current = null }}
+        onPointerCancel={() => { dragRef.current = null }}
+      />
+      <div className="walk-pool-top">
+        <div className="walk-pool-title">🎱 Biliard VIP · latihan solo</div>
+        <div className="walk-pool-score">
+          Masuk {ui.pocketed.length}/15 · Sisa {ui.remaining} · Pukulan {ui.shots}
+        </div>
+        <div className="walk-pool-tray" aria-label="Bola yang sudah masuk">
+          {ui.pocketed.length === 0 && <span className="walk-pool-tray-empty">Belum ada bola masuk</span>}
+          {ui.pocketed.map((n) => (
+            <span
+              key={n}
+              className={`walk-pool-chip${poolBallStripe(n) ? ' is-stripe' : ''}`}
+              style={{ '--chip': poolBallColor(n) }}
+            >{n}</span>
+          ))}
+        </div>
+        <div className="walk-pool-msg" role="status">{ui.message}</div>
+      </div>
+      <div className="walk-pool-controls">
+        <button type="button" className="walk-pool-btn" onClick={onClose}>Keluar</button>
+        <button type="button" className="walk-pool-btn" onClick={onRack}>Rack ulang</button>
+        <label className="walk-pool-power">
+          <span>Tenaga {power}%</span>
+          <input
+            type="range" min="5" max="100" value={power}
+            aria-label="Tenaga pukulan"
+            disabled={!aiming}
+            onChange={(e) => setPowerBoth(Number(e.target.value))}
+          />
+        </label>
+        <button
+          type="button"
+          className="walk-pool-shoot"
+          disabled={!aiming}
+          onPointerDown={holdStart}
+          onPointerUp={holdEnd}
+          onPointerCancel={() => { if (holdRef.current) { clearInterval(holdRef.current.timer); holdRef.current = null } }}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {ui.phase === 'rolling' ? 'Meluncur…' : ui.phase === 'over' ? 'Selesai' : 'Pukul'}
+        </button>
+      </div>
+      <div className="walk-pool-hint">Geser kiri-kanan buat bidik · tahan Pukul buat isi tenaga, lepas buat memukul</div>
+    </div>
+  )
+}
+
 // Komponen utama
 // ---------------------------------------------------------------------------
 export default function TownWalk({ mapKey, mapName, modelUrl, character, citizenId, initialEquippedItemId, teleportTarget, onExit, onChangeMap }) {
@@ -2271,6 +2627,35 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
     setMenuSelected(drink)
     setMenuOrderMsg(`Pesanan contoh tercatat: ${drink.name} (${drink.price} koin kota) di ${menuUi.table.label}. Pembayaran dan bar server menyusul, saldo contohmu belum berubah.`)
   }
+  // Biliard VIP lantai 2: game + blend kamera di ref (dibaca per-frame),
+  // ringkasan HUD di state. Klik meja biliard masuk mode main solo.
+  const billiardRef = useRef(null)
+  if (!billiardRef.current) {
+    billiardRef.current = { game: createBilliardGame(), active: false, blend: 0, power: 0.55, table: null, strikeUntil: 0 }
+  }
+  const [billiardUi, setBilliardUi] = useState(null)
+  const openBilliard = useCallback((table) => {
+    if (!table || billiardRef.current.active) return
+    if (menuRef.current.anim.phase !== 'closed' || seatRef.current.seated) return
+    hapticSelect()
+    billiardRef.current.table = table
+    billiardRef.current.active = true
+    setSeatUi(null)
+    setBilliardUi(billiardUiSnapshot(billiardRef.current.game))
+  }, [])
+  const closeBilliard = useCallback(() => {
+    hapticSelect()
+    billiardRef.current.active = false
+    setBilliardUi(null)
+  }, [])
+  const rackBilliard = useCallback(() => {
+    hapticSelect()
+    resetRack(billiardRef.current.game)
+    setBilliardUi(billiardUiSnapshot(billiardRef.current.game))
+  }, [])
+  const handleBilliardUi = useCallback((snap) => {
+    setBilliardUi((prev) => (prev ? snap : prev))
+  }, [])
   const [interiorInfo, setInteriorInfo] = useState({ room: null, emoji: null, atDoor: false, door: null })
   // status pintu kamar yang lagi dibuka (id pintu -> true); direset tiap masuk rumah
   const doorsRef = useRef({})
@@ -2749,6 +3134,9 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
               onMenuBlocked={showMenuToast}
               onMenuPanelReady={handleMenuPanelReady}
               onMenuClosed={() => {}}
+              billiardRef={mapKey === 'lpm' ? billiardRef.current : null}
+              onBilliardOpen={openBilliard}
+              onBilliardUi={handleBilliardUi}
             />
           )}
         </Suspense>
@@ -2759,7 +3147,7 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
         inputRef={inputRef}
         minPitch={rpCam ? RP_MIN_PITCH : interior ? INTERIOR_CAM.minPitch : CAM_MIN_PITCH}
         maxPitch={rpCam ? RP_MAX_PITCH : interior ? INTERIOR_CAM.maxPitch : CAM_MAX_PITCH}
-        onTap={!interior && !rpCam ? (ndcX, ndcY) => seatRef.current.tap?.(ndcX, ndcY) : null}
+        onTap={!interior && !rpCam && !billiardUi ? (ndcX, ndcY) => seatRef.current.tap?.(ndcX, ndcY) : null}
       />
 
       {/* transisi masuk/keluar rumah: layar hitam yang memudar */}
@@ -2840,6 +3228,16 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
           onOrder={orderDrink}
           onClose={closeMenu}
         character={character} />
+      )}
+
+      {/* HUD biliard VIP: drag bidik + tenaga + Pukul/Rack/Keluar */}
+      {!interior && billiardUi && ready && !rpCam && (
+        <HavenBilliardHud
+          ui={billiardUi}
+          billiardRef={billiardRef.current}
+          onClose={closeBilliard}
+          onRack={rackBilliard}
+        />
       )}
 
       {/* Pop up masuk rumah: muncul pas karakter berdiri dekat dinding rumah */}

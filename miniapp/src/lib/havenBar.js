@@ -1092,16 +1092,20 @@ ibox(0.17,0.09,1.3,M.woodBeam,1.365,0.85,0,pool); ibox(0.17,0.09,1.3,M.woodBeam,
 [[-1.28,-0.65],[0,-0.68],[1.28,-0.65],[-1.28,0.65],[0,0.68],[1.28,0.65]].forEach(p=>cyl(0.075,0.075,0.05,M.darker,p[0],0.88,p[1],pool,12));
 [[-1.25,-0.62],[1.25,-0.62],[-1.25,0.62],[1.25,0.62]].forEach(p=>ibox(0.18,0.55,0.18,M.woodBeam,p[0],0.28,p[1],pool));
 registerFurniture('Meja biliar VIP',4.2,-0.7,2.9,1.64,L2Y,0);
+// Bola + stik dekorasi statis (tampilan peta). Di mode Jelajahi grup ini
+// disembunyikan dan diganti bola dinamis yang bisa dimainkan
+// (lib/havenBilliard.js + HavenBilliard di TownWalk).
+const poolDecor=new THREE.Group(); poolDecor.name='HavenPoolDecor'; pool.add(poolDecor);
 const ballCols=[0xf2c230,0x2456c8,0xc22e2e,0x5b2a86,0xe07b24,0x1e7a4c,0x7a2e2e,0x222226];
 let bi=0;
 for(let r=0;r<4;r++) for(let k=0;k<=r;k++){
   const b=new THREE.Mesh(new THREE.SphereGeometry(0.047,12,10),
     new THREE.MeshStandardMaterial({color:ballCols[bi++%8],roughness:.25}));
-  b.position.set(0.62+r*0.085,0.925,(k-r/2)*0.098); pool.add(b);
+  b.position.set(0.62+r*0.085,0.925,(k-r/2)*0.098); poolDecor.add(b);
 }
 const cueBall=new THREE.Mesh(new THREE.SphereGeometry(0.047,12,10),M.cream);
-cueBall.position.set(-0.75,0.925,0.12); pool.add(cueBall);
-const cue=cyl(0.014,0.02,1.45,M.tableTop,-0.25,0.94,0.3,pool,8);
+cueBall.position.set(-0.75,0.925,0.12); poolDecor.add(cueBall);
+const cue=cyl(0.014,0.02,1.45,M.tableTop,-0.25,0.94,0.3,poolDecor,8);
 cue.rotation.z=Math.PI/2; cue.rotation.y=0.35;
 ibox(1.9,0.06,0.08,M.darker,4.2,L2Y+2.75,-0.7);
 [-0.75,0,0.75].forEach(o=>pendant(gIn2,4.2+o,L2Y+4.75,L2Y+2.55,-0.7,0.24));
@@ -1408,6 +1412,13 @@ export function addHavenBar(scene) {
     const [, floorY] = toWorld(t.x, t.floorY, t.z)
     return { id: t.id, label: t.label, x, y, z, floorY }
   })
+  // Meja biliard VIP lantai 2 dunia: pusat bola di atas felt
+  // (model 4,2 / L2Y+0,925 / -0,7), buat mode main biliard.
+  const [poolX, poolY, poolZ] = toWorld(4.2, HAVEN_LAYOUT.model.l2DeckY + 0.925, -0.7)
+  const [, poolFloorY] = toWorld(4.2, HAVEN_LAYOUT.model.l2DeckY, -0.7)
+  scene.userData.havenBilliard = {
+    label: 'Meja biliar VIP', x: poolX, y: poolY, z: poolZ, floorY: poolFloorY,
+  }
   scene.userData.havenLayout = HAVEN_LAYOUT
   scene.userData.havenBar = true
   scene.userData.havenReplaced = replaced
@@ -1464,4 +1475,8 @@ export function setHavenMenuBookVisible(root, id, visible) {
     if (o.userData?.havenMenuBookId === id) { o.visible = visible; found = true }
   })
   return found
+}
+
+export function collectHavenBilliard(root) {
+  return root?.userData?.havenBilliard || null
 }
