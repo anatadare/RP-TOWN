@@ -35,7 +35,7 @@ import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
 import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors, collectHavenMenuTables, setHavenMenuBookVisible } from '../lib/havenBar'
 import { HAVEN_MENU_FPP_SRC as havenMenuFpp } from '../assets/havenMenuFpp'
-import { HAVEN_DRINKS, pickMenuTableFromTap, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose, buildMenuSpreads, nextSpreadIndex, prevSpreadIndex, swipeSpreadDir, menuFppBlend, menuFppPose, menuFppHidesCharacter, MENU_FPP_FOV, characterFppColors, recolorFppPixels } from '../lib/havenMenu'
+import { HAVEN_DRINKS, pickMenuTableFromTap, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose, buildMenuSpreads, nextSpreadIndex, prevSpreadIndex, swipeSpreadDir, menuFppBlend, menuFppPose, menuFppHidesCharacter, MENU_FPP_FOV, characterFppColors, recolorFppPixels, menuOpenGate } from '../lib/havenMenu'
 import { addBank, collectBankDoors, collectBankSeats, collectBankInteract, updateBankDoors, pickBankInteractFromTap, nearestBankInteract } from '../lib/bank'
 import {
   SEATED_CAM_TARGET_LIFT,
@@ -612,10 +612,16 @@ function WalkPlayer({ world, spawn, character, inputRef, selfRef, net, canopies,
     // ---- input -> fisika ----------------------------------------------------
     let mx = inp.joyX + inp.kbX
     let my = inp.joyY + inp.kbY
-    // Buku menu lagi dipegang: karakter diam (tidak jalan, tidak berdiri
-    // otomatis dari duduk) sampai panel ditutup dan buku balik ke meja.
+    // Buku menu lagi dipegang: karakter diam membaca sampai panel
+    // ditutup dan buku balik ke meja. Pengecualian (user 24 Des 21:16):
+    // menggerakkan analog/WASD atau lompat saat duduk + menu terbuka =
+    // berdiri, dan menu ditutup aman bersamaan (kamera FPP balik ke
+    // orbit lewat blend animasi tutup, tidak nyangkut FPP).
     const menuActive = !!menuRef?.anim && menuRef.anim.phase !== 'closed'
-    if (menuActive) {
+    const standFromMenu = menuActive && s.seated && s.seatPhase === 'seated' &&
+      shouldStand(Math.hypot(mx, my), inp.jump)
+    if (standFromMenu && menuRef.requestClose) menuRef.requestClose()
+    if (menuActive && !standFromMenu) {
       mx = 0; my = 0; inp.jump = false
       // Kamera FPP menu: orbit orang ketiga dibekukan persis seperti
       // sebelum menu dibuka, drag layar tidak mengubahnya, jadi tutup
@@ -1365,7 +1371,7 @@ function DistanceCuller({ root, selfRef, spawn }) {
 // karakter dalam jangkauan (lib/havenSeatUx.js). Klik di tempat lain
 // menutup popup, menjauh dari furniture juga menutupnya. seatRef.near
 // tetap diisi diam-diam 5x/detik buat jalan pintas keyboard E/F.
-function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef = null, onMenuOpen = null }) {
+function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef = null, onMenuOpen = null, onMenuBlocked = null }) {
   const seats = useMemo(() => [...collectHavenSeats(root), ...collectBankSeats(root)], [root])
   const bankPoints = useMemo(() => collectBankInteract(root), [root])
   const menuTables = useMemo(() => collectHavenMenuTables(root), [root])
@@ -1388,14 +1394,26 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
         }
       }
       // Klik meja = menu buku, klik kursi = popup duduk. Kalau sinar tap
-      // kena dua-duanya, yang sinarnya paling tepat yang menang. Saat
-      // duduk, klik meja tetap membuka menu (kursi tidak diproses).
-      const menuPick = pickMenuTableFromTap(menuTables, me, camera.position, dir)
+      // kena dua-duanya, yang sinarnya paling tepat yang menang.
+      // Harus duduk dulu (user 24 Des 21:16): buku hanya terbuka bila
+      // duduk di kursi/sofa/stool meja itu sendiri. Berdiri atau duduk
+      // di meja lain -> menu tidak terbuka, kamera tidak masuk FPP,
+      // cuma toast kecil "Duduk dulu di meja ini buat lihat menu".
+      // Jangkauan tap diperlebar saat duduk supaya sofa VIP/rooftop
+      // yang mejanya sampai 4,25 m tetap bisa mengklik bukunya.
+      const menuPick = pickMenuTableFromTap(menuTables, me, camera.position, dir,
+        seatRef.seated ? 5.2 : undefined)
       const seatPick = seatRef.seated ? null : pickSeatFromTap(seats, me, camera.position, dir)
       const seatRay = seatPick
         ? rayDistanceToPoint({ x: seatPick.x, y: seatPick.y + 0.55, z: seatPick.z }, camera.position, dir).rayDist
         : Infinity
       if (menuPick && menuPick.rayDist <= seatRay) {
+        const gate = menuOpenGate(seatRef.seated, menuPick.table, menuTables)
+        if (!gate.ok) {
+          if (onSeatUi) onSeatUi(null)
+          if (onMenuBlocked) onMenuBlocked(gate.toast)
+          return null
+        }
         if (onSeatUi) onSeatUi(null)
         setHavenMenuBookVisible(root, menuPick.table.id, false)
         if (onMenuOpen) onMenuOpen(menuPick.table)
@@ -1409,7 +1427,7 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
       seatRef.near = null
       if (onSeatUi) onSeatUi(null)
     }
-  }, [seats, bankPoints, menuTables, root, camera, selfRef, seatRef, onSeatUi, onBankInteract, menuRef, onMenuOpen])
+  }, [seats, bankPoints, menuTables, root, camera, selfRef, seatRef, onSeatUi, onBankInteract, menuRef, onMenuOpen, onMenuBlocked])
   useFrame((_, delta) => {
     state.current.acc += delta
     if (state.current.acc < 0.2) return
@@ -1532,7 +1550,7 @@ function HavenHeldBook({ root, menuRef, selfRef, seatRef, onPanelReady, onClosed
   )
 }
 
-function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, teleportTarget, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef, onMenuOpen, onMenuPanelReady, onMenuClosed }) {
+function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, teleportTarget, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef, onMenuOpen, onMenuBlocked, onMenuPanelReady, onMenuClosed }) {
   const { scene } = useGLTF(modelUrl)
   const cached = useMemo(() => getWalkCache(scene, modelUrl), [scene, modelUrl])
   const { built, world } = cached
@@ -1596,7 +1614,7 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         <DoorSystem doors={built.data.doors} root={built.root} world={world} selfRef={selfRef} doorRt={doorRt} onNear={onNearDoor} />
       )}
       <HavenDoorAnimator root={built.root} selfRef={selfRef} />
-      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} onBankInteract={onBankInteract} onBankNear={onBankNear} menuRef={menuRef} onMenuOpen={onMenuOpen} />}
+      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} onBankInteract={onBankInteract} onBankNear={onBankNear} menuRef={menuRef} onMenuOpen={onMenuOpen} onMenuBlocked={onMenuBlocked} />}
       {menuRef && <HavenHeldBook root={built.root} menuRef={menuRef} selfRef={selfRef} seatRef={seatRef} onPanelReady={onMenuPanelReady} onClosed={onMenuClosed} />}
       {isLpm && <DistanceCuller root={built.root} selfRef={selfRef} spawn={spawn} />}
     </>
@@ -2230,6 +2248,20 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
     startMenuClose(menuRef.current.anim)
     setMenuUi(null)
   }, [])
+  // Berdiri dari duduk saat menu terbuka menutup menu lewat sini
+  // (WalkPlayer), supaya kamera FPP pulih dan tidak nyangkut.
+  useEffect(() => { menuRef.current.requestClose = closeMenu }, [closeMenu])
+  // Toast kecil petunjuk duduk dulu: muncul saat buku diklik sambil
+  // berdiri/duduk di meja lain, hilang sendiri, bukan popup besar.
+  const [menuToast, setMenuToast] = useState('')
+  const menuToastTimer = useRef(null)
+  const showMenuToast = useCallback((msg) => {
+    if (!msg) return
+    hapticSelect()
+    setMenuToast(msg)
+    if (menuToastTimer.current) clearTimeout(menuToastTimer.current)
+    menuToastTimer.current = setTimeout(() => setMenuToast(''), 2400)
+  }, [])
   const handleMenuPanelReady = useCallback(() => {
     setMenuUi((prev) => (prev ? { ...prev, ready: true } : prev))
   }, [])
@@ -2714,6 +2746,7 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
               onBankNear={handleBankNear}
               menuRef={mapKey === 'lpm' ? menuRef.current : null}
               onMenuOpen={openMenu}
+              onMenuBlocked={showMenuToast}
               onMenuPanelReady={handleMenuPanelReady}
               onMenuClosed={() => {}}
             />
@@ -2790,8 +2823,12 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
         </div>
       )}
 
-      {/* Menu buku THE HAVEN hanya terbuka saat meja diklik/diketuk,
-          tanpa popup proximity (feedback user 24 Des 2026). */}
+      {/* Menu buku THE HAVEN: harus duduk di meja itu dulu baru buku
+          bisa diklik (user 24 Des 21:16), tanpa popup proximity.
+          Klik buku sambil berdiri/meja lain = toast kecil ini saja. */}
+      {!interior && menuToast && ready && !rpCam && (
+        <div className="walk-menu-toast" role="status">{menuToast}</div>
+      )}
 
       {/* Buku menu orang pertama: tampil setelah buku 3D terbuka di
           tangan, lembaran bisa digeser (referensi user 24 Des 2026). */}

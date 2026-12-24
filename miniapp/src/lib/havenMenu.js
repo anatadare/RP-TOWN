@@ -61,7 +61,7 @@ export function rayDistanceToPoint(point, rayOrigin, rayDir) {
 // Pilih meja menu dari klik/tap: dalam jangkauan karakter, se-lantai,
 // sinar klik melewati dekat buku di atas meja. Dari kandidat dipilih
 // sinar paling tepat, lalu karakter terdekat.
-export function pickMenuTableFromTap(tables, me, rayOrigin, rayDir) {
+export function pickMenuTableFromTap(tables, me, rayOrigin, rayDir, reach = MENU_TAP_REACH) {
   if (!tables?.length || !me?.ready) return null
   let best = null
   let bestRay = Infinity
@@ -69,7 +69,7 @@ export function pickMenuTableFromTap(tables, me, rayOrigin, rayDir) {
   for (const table of tables) {
     if (Math.abs(me.y - table.floorY) > 1.6) continue
     const charDist = Math.hypot(me.x - table.x, me.z - table.z)
-    if (charDist > MENU_TAP_REACH) continue
+    if (charDist > reach) continue
     const { rayDist, along } = rayDistanceToPoint(
       { x: table.x, y: table.y + 0.12, z: table.z }, rayOrigin, rayDir)
     if (along < 0 || along > 14 || rayDist > MENU_TAP_RAY_TOLERANCE) continue
@@ -92,6 +92,51 @@ export function nearestMenuTable(tables, me) {
     if (dist < bestDist) { best = table; bestDist = dist }
   }
   return best
+}
+
+// ---- Harus duduk dulu baru bisa klik buku menu (user 24 Des 21:16) ----
+// Buku hanya terbuka bila player duduk di kursi/sofa/stool yang
+// terasosiasi dengan meja itu. Asosiasi: meja berbuku terdekat se-lantai
+// dalam 4,5 m yang benar-benar dihadap titik duduk (dot arah hadap ke
+// meja > 0,25). Angka dari ukur layout asli: kursi meja 0,5-1,2 m,
+// sofa booth/lounge 1,3-1,5 m, sofa VIP sampai 2,29 m, sofa rooftop
+// 3,39-4,25 m menghadap meja pergola. Stool bar/mini-bar tanpa meja
+// buku jaraknya 3-8,3 m dan tidak menghadap meja mana pun (dot <= 0,07),
+// jadi tidak terasosiasi dan tidak bisa membuka menu.
+export const MENU_SEAT_TABLE_MAX_DIST = 4.5
+export const MENU_SEAT_FACING_MIN = 0.25
+export const MENU_SIT_FIRST_TOAST = 'Duduk dulu di meja ini buat lihat menu'
+
+export function seatMenuTable(seat, tables) {
+  if (!seat || !tables?.length) return null
+  const fx = Math.sin(seat.yaw)
+  const fz = Math.cos(seat.yaw)
+  let best = null
+  let bestDist = MENU_SEAT_TABLE_MAX_DIST
+  for (const table of tables) {
+    if (Math.abs(seat.floorY - table.floorY) > 1.6) continue
+    const dx = table.x - seat.x
+    const dz = table.z - seat.z
+    const dist = Math.hypot(dx, dz)
+    if (dist > bestDist || dist < 1e-6) continue
+    const facing = (fx * dx + fz * dz) / dist
+    if (facing <= MENU_SEAT_FACING_MIN) continue
+    best = table
+    bestDist = dist
+  }
+  return best
+}
+
+// Gate klik buku/meja: ok hanya bila duduk di meja itu sendiri.
+// Berdiri, duduk di meja lain, atau duduk di stool bar tanpa meja
+// buku semuanya ditolak dengan toast petunjuk singkat.
+export function menuOpenGate(seatedSeat, table, tables) {
+  if (!table) return { ok: false, reason: 'no-table', toast: MENU_SIT_FIRST_TOAST, seatTable: null }
+  if (!seatedSeat) return { ok: false, reason: 'standing', toast: MENU_SIT_FIRST_TOAST, seatTable: null }
+  const seatTable = seatMenuTable(seatedSeat, tables)
+  if (!seatTable) return { ok: false, reason: 'seat-without-table', toast: MENU_SIT_FIRST_TOAST, seatTable: null }
+  if (seatTable.id !== table.id) return { ok: false, reason: 'other-table', toast: MENU_SIT_FIRST_TOAST, seatTable }
+  return { ok: true, reason: 'seated-at-table', toast: null, seatTable }
 }
 
 // Mesin animasi buku: opening (meja -> tangan, membuka) -> open ->
