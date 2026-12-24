@@ -34,7 +34,7 @@ import { addPantaiSeaHouses } from '../lib/pantaiLaut'
 import { fetchHouseDoorStates, setHouseDoorLocked, doorErrorText } from '../lib/houseDoors'
 import { addLpmHouses, lpmBackdropTransform } from '../lib/lpmHouses'
 import { addHavenBar, collectHavenDoors, collectHavenSeats, updateHavenDoors, collectHavenMenuTables, setHavenMenuBookVisible } from '../lib/havenBar'
-import { HAVEN_DRINKS, HAVEN_DRINK_CATS, pickMenuTableFromTap, nearestMenuTable, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose } from '../lib/havenMenu'
+import { HAVEN_DRINKS, HAVEN_DRINK_CATS, pickMenuTableFromTap, rayDistanceToPoint, createMenuAnim, startMenuOpen, startMenuClose, stepMenuAnim, menuAnimProgress, menuBookPose } from '../lib/havenMenu'
 import { addBank, collectBankDoors, collectBankSeats, collectBankInteract, updateBankDoors, pickBankInteractFromTap, nearestBankInteract } from '../lib/bank'
 import {
   SEATED_CAM_TARGET_LIFT,
@@ -1327,7 +1327,7 @@ function DistanceCuller({ root, selfRef, spawn }) {
 // karakter dalam jangkauan (lib/havenSeatUx.js). Klik di tempat lain
 // menutup popup, menjauh dari furniture juga menutupnya. seatRef.near
 // tetap diisi diam-diam 5x/detik buat jalan pintas keyboard E/F.
-function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef = null, onMenuOpen = null, onMenuNear = null }) {
+function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef = null, onMenuOpen = null }) {
   const seats = useMemo(() => [...collectHavenSeats(root), ...collectBankSeats(root)], [root])
   const bankPoints = useMemo(() => collectBankInteract(root), [root])
   const menuTables = useMemo(() => collectHavenMenuTables(root), [root])
@@ -1370,9 +1370,8 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
       seatRef.tap = null
       seatRef.near = null
       if (onSeatUi) onSeatUi(null)
-      if (onMenuNear) onMenuNear(null)
     }
-  }, [seats, bankPoints, menuTables, root, camera, selfRef, seatRef, onSeatUi, onBankInteract, menuRef, onMenuOpen, onMenuNear])
+  }, [seats, bankPoints, menuTables, root, camera, selfRef, seatRef, onSeatUi, onBankInteract, menuRef, onMenuOpen])
   useFrame((_, delta) => {
     state.current.acc += delta
     if (state.current.acc < 0.2) return
@@ -1388,10 +1387,8 @@ function HavenSeatWatcher({ root, selfRef, seatRef, onSeatUi, onBankInteract, on
     }
     seatRef.near = best
     if (onBankNear) onBankNear(seatRef.seated ? null : nearestBankInteract(bankPoints, me))
-    if (onMenuNear) {
-      const menuActive = menuRef?.anim && menuRef.anim.phase !== 'closed'
-      onMenuNear(menuActive ? null : nearestMenuTable(menuTables, me))
-    }
+    // Menu bar hanya terbuka saat meja diklik/diketuk (feedback user
+    // 24 Des 2026): tidak ada popup proximity saat dekat meja.
     const popup = seatRef.popup
     if (popup && (seatRef.seated || Math.abs(me.y - popup.floorY) > 1.3 ||
       Math.hypot(me.x - popup.x, me.z - popup.z) > SEAT_POPUP_KEEP_DIST)) {
@@ -1494,7 +1491,7 @@ function HavenHeldBook({ root, menuRef, selfRef, seatRef, onPanelReady, onClosed
   )
 }
 
-function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, teleportTarget, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef, onMenuOpen, onMenuNear, onMenuPanelReady, onMenuClosed }) {
+function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, equippedPhone, phoneFoldT, enterable, enterableNumbers, onNearHouse, spawnOverride, teleportTarget, doorRt, onNearDoor, seatRef, onSeatUi, onBankInteract, onBankNear, menuRef, onMenuOpen, onMenuPanelReady, onMenuClosed }) {
   const { scene } = useGLTF(modelUrl)
   const cached = useMemo(() => getWalkCache(scene, modelUrl), [scene, modelUrl])
   const { built, world } = cached
@@ -1558,7 +1555,7 @@ function WalkScene({ modelUrl, character, inputRef, selfRef, net, sky, onReady, 
         <DoorSystem doors={built.data.doors} root={built.root} world={world} selfRef={selfRef} doorRt={doorRt} onNear={onNearDoor} />
       )}
       <HavenDoorAnimator root={built.root} selfRef={selfRef} />
-      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} onBankInteract={onBankInteract} onBankNear={onBankNear} menuRef={menuRef} onMenuOpen={onMenuOpen} onMenuNear={onMenuNear} />}
+      {seatRef && <HavenSeatWatcher root={built.root} selfRef={selfRef} seatRef={seatRef} onSeatUi={onSeatUi} onBankInteract={onBankInteract} onBankNear={onBankNear} menuRef={menuRef} onMenuOpen={onMenuOpen} />}
       {menuRef && <HavenHeldBook root={built.root} menuRef={menuRef} selfRef={selfRef} seatRef={seatRef} onPanelReady={onMenuPanelReady} onClosed={onMenuClosed} />}
       {isLpm && <DistanceCuller root={built.root} selfRef={selfRef} spawn={spawn} />}
     </>
@@ -2050,14 +2047,10 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
   // Menu buku THE HAVEN: menuRef animasi buku meja -> tangan -> meja,
   // panel minuman tampil setelah buku terbuka di tangan karakter.
   const menuRef = useRef({ anim: createMenuAnim() })
-  const [menuNear, setMenuNear] = useState(null)
   const [menuUi, setMenuUi] = useState(null) // { table, ready }
   const [menuCat, setMenuCat] = useState(HAVEN_DRINK_CATS[0])
   const [menuSelected, setMenuSelected] = useState(null)
   const [menuOrderMsg, setMenuOrderMsg] = useState('')
-  const handleMenuNear = useCallback((table) => {
-    setMenuNear((prev) => (prev?.id === table?.id ? prev : table))
-  }, [])
   const openMenu = useCallback((table) => {
     if (!table || menuRef.current.anim.phase !== 'closed') return
     hapticSelect()
@@ -2377,11 +2370,9 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
         ? () => setBankPanel(null)
         : seatUi
           ? toggleSeat
-          : menuNear
-            ? () => openMenu(menuNear)
-            : bankNear
-          ? () => openBankPanel(bankNear)
-          : nearDoor
+          : bankNear
+            ? () => openBankPanel(bankNear)
+            : nearDoor
         ? nearDoor.locked
           ? null
           : toggleOuterDoor
@@ -2558,7 +2549,6 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
               onBankNear={handleBankNear}
               menuRef={mapKey === 'lpm' ? menuRef.current : null}
               onMenuOpen={openMenu}
-              onMenuNear={handleMenuNear}
               onMenuPanelReady={handleMenuPanelReady}
               onMenuClosed={() => {}}
             />
@@ -2635,16 +2625,8 @@ export default function TownWalk({ mapKey, mapName, modelUrl, character, citizen
         </div>
       )}
 
-      {/* Prompt menu buku saat dekat meja pelanggan THE HAVEN */}
-      {!interior && menuNear && !menuUi && !seatUi && !bankPanel && ready && !rpCam && (
-        <div className="walk-enter-popup" role="dialog" aria-label={menuNear.label}>
-          <div className="walk-enter-title">📖 {menuNear.label}</div>
-          <div className="walk-enter-sub">Klik mejanya atau tekan tombol ini / E buat lihat menu minuman</div>
-          <button type="button" className="walk-enter-btn" onClick={() => openMenu(menuNear)}>
-            Lihat menu
-          </button>
-        </div>
-      )}
+      {/* Menu buku THE HAVEN hanya terbuka saat meja diklik/diketuk,
+          tanpa popup proximity (feedback user 24 Des 2026). */}
 
       {/* Panel daftar minuman: tampil setelah buku terbuka di tangan */}
       {!interior && menuUi?.ready && ready && !rpCam && (
